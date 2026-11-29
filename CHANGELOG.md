@@ -6,6 +6,8 @@ All notable changes to this package. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 - All bundled workflows are available through Skills over MCP and through the prompt menu. The new `cloud-alm-retest` workflow traces a change to the test cases worth rerunning in a selected cycle.
 - `calm_gaps` accepts a test plan for cycle-specific coverage. Blocked executions and unprepared tests are visible in the readiness assessment.
 - Approval cards show partial writes and the affected records, including when a card is reopened.
