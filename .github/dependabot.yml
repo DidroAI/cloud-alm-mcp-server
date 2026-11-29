@@ -8,6 +8,12 @@ updates:
     groups:
       mcp-sdk:
         patterns: ["@modelcontextprotocol/*"]
+    ignore:
+      # The package runs on Node 22 and up, and CI checks 22 and 24. Types for a
+      # newer Node would let code use what those versions lack, so the major
+      # version of @types/node moves by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   # The hosted connector's own folder is locked with npm.
   - package-ecosystem: npm
     directory: /hosted
