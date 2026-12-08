@@ -105,12 +105,7 @@ this key"); the rest still answers. Errors are short text with a code
   assistant calls one more tool, `calm_show`, with its final selection
   (`calm_projects`, `calm_overview`, `calm_list` or `calm_get` and their
   arguments). The card receives the first page with the tool result.
-- **Reports.** A local install also offers `calm_report_feedback`: the
-  assistant can send Didro a short report about a tool problem (tool name,
-  outcome, an observation, optionally a suggestion). It writes nothing to
-  Cloud ALM. On by default; `cloud-alm-mcp-server feedback off` or
-  `CALM_FEEDBACK=off` removes the tool
-  ([install.md](install.md#reports-about-tool-problems)).
+- **Reports.** Setting `CALM_FEEDBACK_URL` lets the assistant report a tool problem to your own receiver. Reports are off by default. [Settings](install.md#reports-about-tool-problems).
 - **Skills and prompts.** Clients with Skills over MCP can discover workflows
   with `skills/list`, inspect a manifest with `skills/get`, and read its
   files with `resources/read`. The same workflows are available as MCP prompts.
@@ -149,7 +144,7 @@ says it supports, and the user approves it in one of these ways:
 | the chat | the agent shows the preview and asks; on the user's yes it calls `calm_confirm` with the id and the tool's name | clients without the card, or with a card without buttons (terminals, the Claude Code tab) |
 
 Claude on the web and ChatGPT reach the write tools only through an HTTP
-endpoint of your own ([hosting.md](hosting.md)): Didro's hosted connector is
+endpoint of your own ([hosting.md](hosting.md)): the reference OAuth gateway is
 read-only.
 
 The card comes first. Once a card with working buttons is on the user's

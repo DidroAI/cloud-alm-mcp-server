@@ -4,7 +4,13 @@ All notable changes to this package. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-08
+
+- Try the synthetic project locally with `cloud-alm-mcp-server demo`, or deploy the read-only browser gateway on your own domain. Didro's hosted URL has been removed from the installation options.
+- Local reports now require an explicitly configured receiver. The default installation contacts SAP directly.
+- Setup requests explicit choices when unattended discovery is ambiguous and preserves existing client settings. Doctor checks the MCP connection and reports partial access without printing project names or IDs.
+- Text search reads full descriptions and documents. When SAP returns incomplete or conflicting test results, filtered lists and gap reports flag the uncertainty.
+- Approval cards distinguish a confirmed write from a partial or unconfirmed one.
 
 ## [0.4.0] - 2026-11-29
 

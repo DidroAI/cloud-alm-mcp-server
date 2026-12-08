@@ -1,0 +1,22 @@
+[
+  {
+    "id": "plan-verdict",
+    "question": "Dans le plan « UAT cycle 1 », quel cas a échoué, lequel a réussi et lequel n’a aucun résultat enregistré ? Donne chaque verdict sous la forme « échec = ID », « réussite = ID » ou « sans résultat = ID »."
+  },
+  {
+    "id": "defect-test",
+    "question": "De quel cas de test provient le défaut 3-4 ? Donne l’identifiant affiché et le titre exact du cas."
+  },
+  {
+    "id": "manual-step",
+    "question": "Pour la première étape du cas manuel 8-1-2, cite le libellé de l’action et le résultat attendu dans leur langue d’origine."
+  },
+  {
+    "id": "feature-transport",
+    "question": "Quelle fonctionnalité porte le titre « Credit management » et quel ordre de transport figure sur sa fiche ? Donne leurs identifiants."
+  },
+  {
+    "id": "paged-tests",
+    "question": "Liste tous les identifiants affichés des cas de test du projet, manuels et automatisés. Parcours les résultats par pages de deux cas jusqu’à la dernière page."
+  }
+]

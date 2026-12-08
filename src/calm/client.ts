@@ -700,6 +700,16 @@ export class CloudAlm {
     });
   }
 
+  /** Search the full text without fetching comments, links or presentation previews. */
+  async getSearchText(kind: "task" | "feature" | "document", id: string): Promise<string> {
+    const field = kind === "document" ? "content" : "description";
+    const path = { task: PATHS.tasks, feature: PATHS.features, document: PATHS.documents }[kind];
+    return this.run(async (s) => {
+      const body = await s.get(`${path}/${guid(id, kind + " id")}`, kind === "task" ? {} : { $select: field });
+      return plainText(rowOf(body)[field], Infinity) ?? "";
+    });
+  }
+
   async getDocument(id: string): Promise<DocumentDetail> {
     const documentId = guid(id, "document id");
     return this.run(async (s) => {

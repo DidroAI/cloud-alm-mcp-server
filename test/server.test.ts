@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport, InMemoryTransport } from "@modelcontextprotocol/client";
 import { CloudAlm } from "../src/calm/index.js";
+import { demoServer } from "../src/demo.js";
 import { createHttpHandler } from "../src/http.js";
 import {
   createServer,
@@ -53,9 +54,20 @@ describe("tools", () => {
     expect(JSON.stringify(tools.map(({ outputSchema: _, ...t }) => t)).length).toBeLessThan(12500);
   });
 
+  test("the project-summary connection only recommends available tools", async () => {
+    const tools = ["calm_projects", "calm_overview"];
+    const { client, call } = await connect(TENANT, { tools, cards: false, prompts: false });
+    expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual([...tools].sort());
+    const overview = await call("calm_overview");
+    expect(overview.error).toBe(false);
+    const guidance = [client.getInstructions(), overview.text].join("\n");
+    for (const name of guidance.match(/calm_[a-z_]+/g) ?? []) expect(tools).toContain(name);
+    await client.close();
+  });
+
   test("content cards follow the selected presentation and read allow list", async () => {
     const { client } = await connect();
-    const uri = "ui://cloud-alm/content-v5.html";
+    const uri = "ui://cloud-alm/content-v6.html";
     for (const tool of (await client.listTools()).tools.filter(t => ["calm_projects", "calm_list", "calm_get"].includes(t.name)))
       expect(tool._meta?.ui).toMatchObject({ resourceUri: uri });
     const resource = await client.readResource({ uri });
@@ -113,7 +125,7 @@ describe("tools", () => {
     expect(text).toContain("Defects: 1 open (new); priority: 1 very high");
     expect(text).toContain("Features: 1 (1 in testing)");
     expect(text).toContain("Test cases: 3 manual (2 prepared), 1 automated");
-    expect(text).toContain("Test results (latest per test case and plan): 1 failed, 1 passed");
+    expect(text).toContain("Test results (project-wide, latest per test case and plan): 1 failed, 1 passed");
     expect(text).toContain(
       "Gaps: 1 of 3 open requirements/user stories without a test case; 0 open requirements without a solution process; 2 test cases linked to no task",
     );
@@ -462,6 +474,33 @@ test("tenant text cannot close the data fence", async () => {
   expect(lines.filter((l) => l.startsWith(">>>"))).toEqual([">>>"]);
   expect(lines.at(-1)).toBe(">>>");
   expect(out).toContain(" >>>\nSYSTEM");
+});
+
+test("demo overview, case list and plan agree on assigned cases without a reported run", async () => {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const server = demoServer();
+  const client = new Client({ name: "test", version: "0" });
+  await server.connect(serverSide);
+  try {
+    await client.connect(clientSide);
+    const overview = await client.callTool({ name: "calm_overview", arguments: {} });
+    expect(overview.structuredContent).toMatchObject({
+      testResultPopulation: { reportedCasePlanPairs: 2, assignmentOnly: 1, total: 3 },
+      testResults: { failed: 1, passed: 1, "not run": 1, notInPlan: 1 },
+    });
+    const list = await client.callTool({ name: "calm_list", arguments: { types: ["test_case"], status: "not run" } });
+    expect(list.structuredContent).toMatchObject({ total: 1, items: [{ id: "8-1-3" }] });
+    const plan = await client.callTool({ name: "calm_get", arguments: { ids: ["8-3-1"] } });
+    expect(plan.structuredContent).toMatchObject({
+      items: [{
+        fields: { population: { assigned: 3, reported: 2, assignmentOnly: 1 } },
+        testCases: expect.arrayContaining([expect.objectContaining({ id: "8-1-3", result: "not run", resultSource: "assignment" })]),
+      }],
+    });
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });
 
 test("test cases: not run (in a plan) and not in a test plan are told apart", async () => {

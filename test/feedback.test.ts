@@ -3,7 +3,7 @@ import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@model
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DIDRO_FEEDBACK_URL, FEEDBACK_TOOL, MAX_REPORTS, feedbackSinkFromEnv, localFeedback, localFeedbackSink, setLocalFeedback } from "../src/feedback.js";
+import { FEEDBACK_TOOL, MAX_REPORTS, feedbackSinkFromEnv, localFeedback, localFeedbackSink, setLocalFeedback } from "../src/feedback.js";
 import { createHttpHandler } from "../src/http.js";
 import { SERVER_VERSION, serverOptionsForKey } from "../src/server.js";
 import { stdioServer } from "../src/stdio.js";
@@ -27,12 +27,12 @@ test("the operator chooses the destination once", () => {
   expect(feedbackSinkFromEnv({ CALM_FEEDBACK_URL: "https://example.com/reports" })).toBeFunction();
 });
 
-test("stdio advertises friction reporting unless it is turned off, regardless of the SAP key's scopes", async () => {
+test("stdio advertises friction reporting only for an explicitly configured receiver, regardless of SAP scopes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "calm-feedback-"));
   const offDir = join(dir, "off");
   setLocalFeedback(false, offDir);
   const cases: [Record<string, string>, boolean][] = [
-    [{ CALM_CONFIG_DIR: join(dir, "fresh") }, true],
+    [{ CALM_CONFIG_DIR: join(dir, "fresh") }, false],
     [{ CALM_CONFIG_DIR: join(dir, "fresh"), CALM_FEEDBACK_URL: "http://127.0.0.1:4317/reports" }, true],
     [{ CALM_CONFIG_DIR: join(dir, "fresh"), CALM_FEEDBACK: "off" }, false],
     [{ CALM_CONFIG_DIR: offDir }, false],
@@ -57,37 +57,22 @@ test("stdio advertises friction reporting unless it is turned off, regardless of
   expect(writable.tools).toContain(FEEDBACK_TOOL);
 });
 
-test("a local installation reports to Didro by default, without a credential, and can be switched", async () => {
+test("no report can leave a local installation without an explicit receiver", () => {
   const dir = mkdtempSync(join(tmpdir(), "calm-feedback-"));
-  expect(localFeedback({}, dir)).toMatchObject({ on: true, url: DIDRO_FEEDBACK_URL });
-  expect(localFeedback({ CALM_FEEDBACK_URL: "https://example.com/r" }, dir)).toMatchObject({ on: true, url: "https://example.com/r" });
-  // Anything but a plain yes is off: a typo does not leave reports on.
-  for (const value of ["off", "OFF", "0", "false", "no", "of", "disabled", "none"]) expect(localFeedback({ CALM_FEEDBACK: value }, dir).on).toBe(false);
-  // The extension and the plugin pass their switch as true or false; a placeholder left unfilled is no answer.
-  for (const value of ["on", "1", "true", "YES", " ", "${user_config.send_reports}"]) expect(localFeedback({ CALM_FEEDBACK: value }, dir).on).toBe(true);
-  setLocalFeedback(false, dir);
-  expect(localFeedback({}, dir).on).toBe(false);
-  expect(localFeedbackSink({}, dir)).toBeUndefined();
-  setLocalFeedback(true, dir);
-  expect(localFeedback({}, dir).on).toBe(true);
-
-  const sent: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
-  const real = globalThis.fetch;
-  globalThis.fetch = (async (url: URL, init: RequestInit) => {
-    sent.push({ url: String(url), headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
-    return new Response(null, { status: 204 });
-  }) as never;
+  const receiver = { CALM_FEEDBACK_URL: "https://example.com/reports" };
   try {
-    // A token set for another receiver is not sent to Didro.
-    await localFeedbackSink({ CALM_FEEDBACK_TOKEN: "for-someone-else" }, dir)?.(
-      { tool: "calm_list", outcome: "recovered", observation: "A filter was refused once." }, "9.9.9");
+    expect(localFeedbackSink({}, dir)).toBeUndefined();
+    expect(localFeedbackSink({ CALM_FEEDBACK: "on" }, dir)).toBeUndefined();
+    expect(localFeedback(receiver, dir).on).toBe(true);
+    expect(localFeedbackSink({ ...receiver, CALM_FEEDBACK: "off" }, dir)).toBeUndefined();
+    setLocalFeedback(false, dir);
+    expect(localFeedbackSink(receiver, dir)).toBeUndefined();
+    setLocalFeedback(true, dir);
+    expect(localFeedbackSink({}, dir)).toBeUndefined();
+    expect(localFeedback(receiver, dir).on).toBe(true);
   } finally {
-    globalThis.fetch = real;
     rmSync(dir, { recursive: true, force: true });
   }
-  expect(sent[0]?.url).toBe(DIDRO_FEEDBACK_URL);
-  expect(sent[0]?.headers.Authorization).toBeUndefined();
-  expect(Object.keys(sent[0]?.body ?? {}).sort()).toEqual(["observation", "outcome", "reportId", "serverVersion", "tool"]);
 });
 
 test("one running local server sends a handful of reports, then stops", async () => {
@@ -96,7 +81,7 @@ test("one running local server sends a handful of reports, then stops", async ()
   const real = globalThis.fetch;
   globalThis.fetch = (async () => (posts++, new Response(null, { status: 204 }))) as never;
   try {
-    const sink = localFeedbackSink({}, dir)!;
+    const sink = localFeedbackSink({ CALM_FEEDBACK_URL: "https://example.com/reports" }, dir)!;
     const one = { tool: "calm_list", outcome: "recovered", observation: "A filter was refused once." } as const;
     for (let i = 0; i < MAX_REPORTS; i++) await sink(one, "9.9.9");
     await expect(sink(one, "9.9.9")).rejects.toThrow("Enough reports");

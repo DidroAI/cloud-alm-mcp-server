@@ -1,97 +1,22 @@
 # Privacy
 
-## Hosted connector
-
-When you connect through Didro’s hosted connector, your browser sends the service key to the connector’s consent endpoint. The server exchanges it with SAP and discards the uploaded key. It stores the temporary SAP grant encrypted in PostgreSQL and a digest of the connector bearer token. Access expires within one hour. Expired database rows are pruned on the next successful connection.
-
-The hosted connector only reads SAP data. The records you read pass through Didro’s server in memory, on their way to the app you connected, and are not stored.
-
-Agent feedback is enabled by default on Didro’s hosted connector. When the assistant encounters tool friction it can send a short observation to Didro’s private inbox. Reports contain the fields described below. The connector does not automatically attach SAP results or conversation transcripts.
-
-The hosted connector also counts, per hour, how often its sign-in steps and each tool were used, with the outcome (worked or failed), the app (ChatGPT or Claude) and the server version, and how many reports arrived or were refused. These counts hold no tenant, no IP address, no user and no content. Reports and counts are kept until Didro deletes them.
-
 ## Local installation
 
-`cloud-alm-mcp-server` runs on your computer, started by your MCP client
-(Claude Desktop, Claude Code, Codex, Cursor, VS Code, …). It communicates
-with SAP and, for the agent reports described below, with Didro.
+The MCP client starts the connector on your computer. The connector exchanges the service key’s client credentials at the SAP token endpoint and uses the resulting access token at your SAP Cloud ALM API. Tool arguments and SAP results travel between your MCP client, your connector and SAP. Didro receives none of these through the default configuration. The bundled demo uses synthetic fixtures and needs no credentials.
 
-## What the server collects
+## Self-hosted browser connector
 
-The server sends no background analytics, crash reports or update checks,
-and nothing is sent on its own.
+Your browser uploads the service key to the operator’s HTTPS server. That server can read the key during sign-in, exchanges it with SAP, then discards the uploaded file. Tool arguments and SAP responses pass through the operator’s server in memory. The reference deployment stores an encrypted temporary SAP grant and a digest of the connector bearer in PostgreSQL. Access expires within one hour. Expired database rows are pruned on the next successful link. The gateway logs the failing route category on an unexpected error. Hosting access logs, backups and any additional logging are under the operator’s control.
 
-**Agent reports, on by default.** When your assistant runs into a problem
-with one of the server's tools (an unexpected answer, extra work, a dead
-end), it can send Didro a short report through `calm_report_feedback`, so
-the tools can be improved. A report holds:
+The standalone gateway has no report inbox or usage counter configured. An embedder may supply a report store or usage counter. If enabled, the consent page discloses them. [Operator guide](hosted/README.md).
 
-- a generated report ID and the server's version;
-- the tool's name and the outcome (blocked, recovered, or completed with
-  extra work);
-- one or two sentences written by the assistant about what the tool did,
-  and optionally a suggestion.
+## Optional reports
 
-The server attaches no SAP results, credentials, tenant address, project or
-record, user name or chat history. The tool tells the assistant to describe
-the tool's behaviour in generic words and refuses text that looks like a web
-address, an e-mail address, a bearer token or a GUID, and control
-characters. The one or two sentences are still free text written by an AI
-assistant, so they can hold private words it chose to write (a short item
-id or a name, for instance). Your MCP client shows each call of the tool
-like any other.
+The local server offers `calm_report_feedback` only with an explicitly configured `CALM_FEEDBACK_URL` and reports enabled. The receiver gets the tool name, outcome, assistant-written observation, optional suggestion, server version and a random report ID. The server attaches no records, keys or transcript. Free text can nevertheless contain private information. Your organisation selects the receiver and retention policy. [Report settings](docs/install.md#reports-about-tool-problems).
 
-Reports go to `https://docs.didro.ai/cloud-alm/feedback` (versions before
-0.3.4: `https://calm.didro.ai/feedback`), which stores them in Didro's
-private inbox. As with any request, Didro's hosting provider sees the
-sender's IP address; it is used to limit how many reports one sender can
-post and is not stored with the report. Reports are kept until Didro deletes
-them.
+## Other network traffic
 
-**Turning reports off.** Run `npx -y cloud-alm-mcp-server feedback off` (for
-every client on this computer; `feedback on` turns them back on), or set
-`CALM_FEEDBACK=off` in a client's configuration. The tool is then not
-offered to the assistant at all. The Claude Desktop extension and the Claude
-Code plugin also have a switch of their own in their settings ("Send Didro
-short reports about tool problems"); `feedback off` covers them too. Per
-install channel:
-[docs/install.md](docs/install.md#reports-about-tool-problems).
-
-`doctor` and `feedback` show the computer-wide setting (and `CALM_FEEDBACK`
-only when it is set in the shell they run in); a switch set inside one app
-is not visible to them.
-
-**Another receiver.** An operator can set `CALM_FEEDBACK_URL`, and
-`CALM_FEEDBACK_TOKEN` for its credential, to send the reports to a receiver
-of their own instead of Didro. The operator then chooses who receives them
-and how they are stored. In HTTP mode reports are off unless the operator
-sets `CALM_FEEDBACK_URL`.
-
-## Where it connects
-
-By default, to the two SAP addresses named in your service key:
-
-- the key's token host (`uaa.url`, for example
-  `https://<subaccount>.authentication.eu20.hana.ondemand.com`), to get an
-  access token with the key's client id and secret;
-- your SAP Cloud ALM API (`endpoints.Api`, for example
-  `https://eu20.alm.cloud.sap/api`), to read and, with your approval, write
-  Cloud ALM data.
-
-Unless agent reports are turned off, also to
-`https://docs.didro.ai/cloud-alm/feedback`
-(or the receiver in `CALM_FEEDBACK_URL`), only when your assistant sends a
-report.
-
-Started through `npx` (every channel except the Claude Desktop extension),
-npm asks registry.npmjs.org for the current version at each start, which is
-how updates arrive. That request comes from npm, not from the server, and
-carries no Cloud ALM data.
-
-SAP processes these requests under your organisation's agreement with SAP.
-The server refuses an API address that is not an https `*.alm.cloud.sap`
-address. In HTTP mode the server holds no key; it forwards the bearer token
-of each request to the Cloud ALM API address of that request.
+When you start the program through `npx`, npm may contact the package registry to resolve or install the package. This request carries no SAP credentials or results. In raw HTTP mode each request supplies its own SAP bearer. [Transport details](docs/hosting.md).
 
 ## What stays on your computer
 

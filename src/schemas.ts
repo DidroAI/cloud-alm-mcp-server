@@ -27,7 +27,7 @@ export const ROW = z.looseObject({
   result: str.optional().describe('Test cases: latest result per test plan in words; "not in a test plan" when it is in none'),
   prepared: z.boolean().optional().describe("Test cases: ready to run"),
   results: z
-    .array(z.looseObject({ plan: z.string(), status: z.string(), passed: z.number(), steps: z.number(), date: z.string() }))
+    .array(z.looseObject({ plan: z.string(), status: z.string(), passed: z.number().nullable(), steps: z.number().nullable(), date: z.string() }))
     .optional()
     .describe("Test cases: latest result per plan; status passed, failed, in progress, blocked, not run"),
   classification: str.optional().describe("Requirements: fit-to-standard classification (fit, gap)"),
@@ -40,6 +40,7 @@ export const LIST_OUT = z.object({
   offset: z.number().int(),
   nextOffset: z.number().int().nullable().describe("Pass as offset for the next page; null on the last page"),
   items: z.array(ROW),
+  textSearch: z.object({ candidates: z.number(), read: z.number(), failed: z.number(), complete: z.boolean() }).optional().describe("Coverage of detail reads for text search among the listed candidates"),
   notes: z.array(z.string()),
 });
 
@@ -61,7 +62,7 @@ export const GET_OUT = z.object({
       comments: z.array(z.looseObject({ date: str, author: str, text: str })).optional(),
       steps: z.array(z.looseObject({ activity: str, step: str, do: str, expect: str, evidence: z.boolean() })).optional(),
       results: z
-        .array(z.looseObject({ plan: z.string(), status: z.string(), date: z.string(), actions: z.number(), passed: z.number(), failed: z.number() }))
+        .array(z.looseObject({ plan: z.string(), status: z.string(), date: z.string(), actions: z.number().nullable(), passed: z.number().nullable(), failed: z.number().nullable() }))
         .optional()
         .describe("Latest result per test plan; Cloud ALM gives step counts, not which step failed"),
       testCases: z.array(z.looseObject({ id: str, title: str, result: str, priority: str.optional(), resultSource: z.enum(["analytics", "assignment", "unknown"]).optional(), defects: z.array(z.string()).nullable() })).optional(),
@@ -120,7 +121,7 @@ export const OVERVIEW_OUT = loose({
   defects: loose({ byStatus: counts, byPriority: counts }),
   features: loose({ total: z.number(), byStatus: counts }),
   testCases: loose({ manual: z.number(), prepared: z.number(), automated: z.number() }),
-  testResultPopulation: loose({ reportedCasePlanPairs: z.number(), assignmentOnly: z.number(), total: z.number() }),
+  testResultPopulation: loose({ reportedCasePlanPairs: z.number(), assignmentOnly: z.number(), total: z.number() }).describe("Project-wide case/plan pairs. The total includes assignments without an analytics result; it can exceed the number of cases in the execution screen."),
   testResults: counts.describe("Latest result per test case and plan; notInPlan: test cases in no plan"),
   gaps: loose({}),
   notes: z.array(z.string()),
@@ -201,4 +202,6 @@ export const LANDSCAPE_OUT = loose({
   objects: z.array(loose({ name: str, type: str, system: str, role: str })),
   events: z.array(loose({ status: str, type: str, service: str, start: str, end: str, text: z.string() })).nullable(),
   eventCounts: loose({ open: z.number(), closed: z.number(), upcoming: z.number() }).nullable().optional(),
+  eventsComplete: z.boolean().optional(),
+  eventsNextOffset: z.number().nullable().optional().describe("Offset of the first status event page still to be read"),
 });

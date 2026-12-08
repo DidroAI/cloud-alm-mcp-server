@@ -186,8 +186,8 @@ export function createGateway({ origin, base = "", sql, exchange, reader, record
       return json({ error: "not_found" }, 404);
     } catch (err) {
       if (err instanceof Response) return err;
-      // The one line this service writes about a request: where it failed and why, never what was in it.
-      console.error(`connector: ${area} failed: ${err instanceof Error ? err.name + ": " + err.message.replace(/https?:\/\/\S+/g, "<url>").slice(0, 160) : "unknown error"}`);
+      // Upstream errors can include queries, tenant data or credentials.
+      console.error(`connector: ${area} failed`);
       note?.({ kind: "server_error", outcome: area });
       return json({ error: "server_error" }, 500);
     }

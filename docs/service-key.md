@@ -67,7 +67,7 @@ lives. Nothing is deployed; the instance only registers an OAuth client.
    shown). It checks the key against SAP, saves a copy readable only by
    you, asks which apps to add the server to and whether to install the
    skills, and says what to restart. Run by an AI agent or with
-   `--no-input` it asks nothing and takes the newest key in `~/Downloads`
+   `--no-input` it prompts for nothing. Specify the key path and `--client` to resolve ambiguous choices
    ([install.md](install.md#1-local-clients-the-setup-command-recommended)).
    Once the key is saved you can delete the download. Never put the key in
    a repository.

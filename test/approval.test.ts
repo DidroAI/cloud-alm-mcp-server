@@ -93,6 +93,37 @@ describe("approval of writes", () => {
     expect(posts.length).toBe(1);
   });
 
+  test("simultaneous approvals do not repeat an in-flight write", async () => {
+    const fake = fakeTenant();
+    let started!: () => void;
+    let release!: () => void;
+    const writing = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetcher = (async (input, init) => {
+      const response = await fake.fetcher(input, init);
+      if (init?.method === "POST") {
+        started();
+        await gate;
+      }
+      return response;
+    }) as typeof fetch;
+    const { call } = await connect("ui", { approval: "required" }, { ...fake, fetcher });
+    const proposal = await call("calm_create_task", NEW_DEFECT);
+    const a = proposal.meta?.[META_KEY] as { id: string; nonce: string };
+    const first = call("calm_approve", { ...a, decision: "approve" });
+    await writing;
+    try {
+      expect((await call("calm_approval_status", { id: a.id })).structured).toMatchObject({ status: "working" });
+      expect((await call("calm_approve", { ...a, decision: "approve" })).error).toBe(true);
+      expect(fake.posts).toHaveLength(1);
+    } finally {
+      release();
+    }
+    expect((await first).error).toBe(false);
+    expect((await call("calm_approval_status", { id: a.id })).structured).toMatchObject({ status: "approved" });
+    expect(fake.posts).toHaveLength(1);
+  });
+
   test("a card drawn again learns how its proposal ended; a second approval is told the outcome", async () => {
     const { call, posts } = await connect("ui", { approval: "required" });
     const status = async (id: string) => ((await call("calm_approval_status", { id })).structured as unknown as { status: string; summary?: string });
@@ -150,6 +181,26 @@ describe("approval of writes", () => {
     expect((await call("calm_approval_status", { id: a.id })).structured).toMatchObject({ status: "unconfirmed" });
     expect((await call("calm_approve", { ...a, decision: "approve" })).error).toBe(true);
     expect(fake.posts).toHaveLength(1);
+  });
+
+  test("an unreadable successful create response remains unconfirmed and is not retried", async () => {
+    const tenant = fakeWritableTenant();
+    const fetcher = (async (input, init) => {
+      const response = await tenant.fetcher(input, init);
+      if (init?.method === "POST")
+        Object.defineProperty(response, "text", { value: async () => { throw new TypeError("response stream lost"); } });
+      return response;
+    }) as typeof fetch;
+    const { call } = await connect("ui", { approval: "required" }, { fetcher, posts: [] });
+    const proposal = await call("calm_create_task", NEW_DEFECT);
+    const a = proposal.meta?.[META_KEY] as { id: string; nonce: string };
+    const result = await call("calm_approve", { ...a, decision: "approve" });
+    expect(result.error).toBe(true);
+    expect(result.structured).toMatchObject({ outcome: { status: "unconfirmed" } });
+    expect(result.text).toContain("response could not be read");
+    expect((await call("calm_approval_status", { id: a.id })).structured).toMatchObject({ status: "unconfirmed" });
+    expect((await call("calm_approve", { ...a, decision: "approve" })).error).toBe(true);
+    expect(tenant.posts).toHaveLength(1);
   });
 
   test("the outcome of a proposal is its approver's only", () => {
@@ -363,7 +414,7 @@ describe("pending store", () => {
     const html = cardHtml();
     expect(html).toContain('$("p").textContent = text');
     expect(html).not.toContain("innerHTML");
-    expect(html).toContain("This approval expired");
+    expect(html).toContain("Check the record in Cloud ALM before proposing the change again.");
     // The bundle and the theme helpers are in; no marker is left.
     expect(html).not.toContain("__APP_BUNDLE__");
     expect(html).not.toContain("__META_KEY__");
@@ -458,7 +509,7 @@ test("the card draws a dry run as a preview, field by field", () => {
   const html = cardHtml();
   expect(html).toContain("A preview only. Nothing was sent to Cloud ALM.");
   expect(html).toContain("Nothing sent");
-  expect(CARD_URI).toBe("ui://cloud-alm/approve-v6.html");
+  expect(CARD_URI).toBe("ui://cloud-alm/approve-v7.html");
 });
 
 test("calm_overview carries the overview card", async () => {

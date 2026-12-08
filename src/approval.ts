@@ -46,8 +46,8 @@ export function approvalFromEnv(env: Record<string, string | undefined>): Exclud
  * the list of earlier addresses, which still answer with the current card: an
  * app that listed the tools before an update asks for the address it knows.
  */
-export const CARD_URI = "ui://cloud-alm/approve-v6.html";
-export const CARD_URIS_BEFORE = ["ui://cloud-alm/approve-v5.html", "ui://cloud-alm/approve-v4.html", "ui://cloud-alm/approve-v3.html"];
+export const CARD_URI = "ui://cloud-alm/approve-v7.html";
+export const CARD_URIS_BEFORE = ["ui://cloud-alm/approve-v6.html", "ui://cloud-alm/approve-v5.html", "ui://cloud-alm/approve-v4.html", "ui://cloud-alm/approve-v3.html"];
 export const META_KEY = "cloud-alm/approval";
 /** Long enough for a user who answers a turn later; still single-use and bound to one change. */
 export const TTL_MS = 60 * 60_000;
@@ -155,7 +155,7 @@ export function take(
     );
   if (!p || p.expiresAt <= now) {
     pending.delete(id);
-    throw new ApprovalError("This approval is unknown or expired; nothing was written. Propose the change again and ask the user.");
+    throw new ApprovalError("This approval is unknown or expired. Check the record in Cloud ALM before proposing the change again.");
   }
   if (p.subject !== subject) throw new ApprovalError("This approval belongs to another session; nothing was written.");
   if (tool !== undefined && tool !== p.tool)

@@ -6,6 +6,9 @@ import {
   type ServiceKey,
 } from "../calm/index.js";
 import { TOOL_NAMES, WRITE_TOOL_NAMES } from "../server.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { PROJECTS_OUT } from "../schemas.js";
 import { coverage, tokenScopes, writeToolsFor } from "./scopes.js";
 
 export type Status = "ok" | "warn" | "fail";
@@ -32,6 +35,7 @@ export function nodeCheck(version = process.versions.node): Check {
 export type KeyCheckOptions = {
   fetch?: typeof fetch;
   now?: () => number;
+  readProjects?: boolean;
 };
 
 /**
@@ -97,6 +101,7 @@ export async function keyChecks(
     });
   }
 
+  if (options.readProjects === false) return checks;
   try {
     const projects = await new CloudAlm(grant, options).listProjects();
     checks.push({
@@ -115,6 +120,46 @@ export async function keyChecks(
         ? "API reached; projects refused (403, no calm-api.projects.read)"
         : reason(error),
     });
+  }
+  return checks;
+}
+
+/** Exercise the same local stdio entry point as an assistant. Do not write to SAP. */
+export async function stdioChecks(script: string, env: NodeJS.ProcessEnv): Promise<Check[]> {
+  const checks: Check[] = [];
+  const client = new Client({ name: "cloud-alm-doctor", version: "1" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [script, "stdio"],
+    env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    stderr: "ignore",
+  });
+  try {
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    if (!tools.some(tool => tool.name === "calm_projects"))
+      return [{ name: "MCP", status: "fail", detail: "the stdio server did not advertise calm_projects" }];
+    checks.push({ name: "MCP", status: "ok", detail: `local stdio server connected; ${tools.length} tools advertised` });
+    const read = await client.callTool({ name: "calm_projects", arguments: { limit: 1 } });
+    if (read.isError) {
+      const forbidden = Array.isArray(read.content) && read.content.some(block =>
+        block.type === "text" && block.text.startsWith("Cloud ALM forbidden:"));
+      checks.push({ name: "Read", status: forbidden ? "warn" : "fail", detail: forbidden
+        ? "API reached; projects refused through MCP. Ask your BTP administrator for calm-api.projects.read if you need projects."
+        : "calm_projects returned an error through MCP; check SAP access and retry doctor." });
+    } else {
+      const parsed = PROJECTS_OUT.safeParse(read.structuredContent);
+      if (!parsed.success) throw new Error("invalid project response");
+      checks.push(parsed.data.projects.length
+        ? { name: "Read", status: "ok", detail: `calm_projects read ${parsed.data.total} project(s)` }
+        : { name: "Read", status: "warn", detail: "calm_projects answered through MCP with zero visible projects" });
+    }
+  } catch {
+    checks.push(checks.length
+      ? { name: "Read", status: "fail", detail: "could not read a valid project response through MCP" }
+      : { name: "MCP", status: "fail", detail: "could not start the local stdio server and discover its tools; check the server configuration" });
+  } finally {
+    await client.close();
   }
   return checks;
 }

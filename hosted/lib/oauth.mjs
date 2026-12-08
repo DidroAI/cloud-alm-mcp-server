@@ -144,7 +144,7 @@ function authorize({ origin, base, note, reportsOn }, params) {
       <p class="hint">Continue only if you started this from ${platform(redirect)} yourself.</p>
       <button class="button" type="submit">Connect to ${platform(redirect)}</button>
     </form>
-    <details><summary>What happens to my service key?</summary><p>Didro reads the file in memory and sends its client credentials to SAP. The file is then discarded, and the temporary SAP token is kept encrypted for the session. ${platform(redirect)} receives a separate connector token. Anyone using this connection can read the records your key allows.</p>${note ? "<p>Didro counts sign-ins and tool calls by tool name, to see what is used. The counts carry no tenant, no address and no content.</p>" : ""}${reportsOn ? "<p>Your assistant can send Didro short reports about tool problems. Reports should omit tenant records, credentials and chat text.</p>" : ""}</details>`,
+    <details><summary>What happens to my service key?</summary><p>The server at <strong>${new URL(origin).host}</strong> reads the file in memory and sends its client credentials to SAP. The file is then discarded, and the temporary SAP token is kept encrypted for the session. ${platform(redirect)} receives a separate connector token. Anyone using this connection can read the records your key allows.</p>${note ? "<p>The operator counts sign-ins and tool calls by tool name, to see what is used. The counts carry no tenant, no address and no content.</p>" : ""}${reportsOn ? "<p>Your assistant can send this operator short reports about tool problems. Reports should omit tenant records, credentials and chat text.</p>" : ""}</details>`,
     { "set-cookie": cookie + "=" + flow + cookieOptions + "; Max-Age=600" },
     base,
   );

@@ -49,8 +49,6 @@ export function feedbackSinkFromEnv(env: Record<string, string | undefined>): Fe
   };
 }
 
-/** Didro's public inbox for local installations. It takes a report's fields and nothing else. */
-export const DIDRO_FEEDBACK_URL = "https://docs.didro.ai/cloud-alm/feedback";
 /** `CALM_FEEDBACK=off` turns reports off for one client's configuration. */
 export const FEEDBACK_ENV = "CALM_FEEDBACK";
 /** Present in the config directory when the user turned reports off (`feedback off`). */
@@ -71,15 +69,14 @@ export function localFeedback(env: Env, configDir: string): { on: boolean; detai
     return { on: false, detail: `off (${FEEDBACK_ENV}=${wanted.slice(0, 20)})` };
   if (existsSync(join(configDir, FEEDBACK_OFF_FILE))) return { on: false, detail: "off (turned off with `feedback off`)" };
   if (env.CALM_FEEDBACK_URL) return { on: true, detail: "on, to the receiver in CALM_FEEDBACK_URL", url: env.CALM_FEEDBACK_URL };
-  return { on: true, detail: "on, to Didro (the server attaches no records, credentials or chat text)", url: DIDRO_FEEDBACK_URL };
+  return { on: false, detail: "off (no CALM_FEEDBACK_URL configured)" };
 }
 
-/** The sink of a local installation: Didro's inbox unless turned off or sent elsewhere. */
+/** The sink of a local installation: only an explicitly configured receiver. */
 export function localFeedbackSink(env: Env, configDir: string): FeedbackSink | undefined {
   const { on, url } = localFeedback(env, configDir);
   if (!on || !url) return undefined;
-  // The receiver token belongs to a receiver the operator named, never to Didro's inbox.
-  const send = feedbackSinkFromEnv({ CALM_FEEDBACK_URL: url, ...(env.CALM_FEEDBACK_URL ? { CALM_FEEDBACK_TOKEN: env.CALM_FEEDBACK_TOKEN } : {}) });
+  const send = feedbackSinkFromEnv({ CALM_FEEDBACK_URL: url, CALM_FEEDBACK_TOKEN: env.CALM_FEEDBACK_TOKEN });
   if (!send) return undefined;
   // One running server reports a handful of observations, not a stream of them.
   let sent = 0;
@@ -96,6 +93,6 @@ export function setLocalFeedback(on: boolean, configDir: string) {
   if (on) rmSync(file, { force: true });
   else {
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    writeFileSync(file, "Agent feedback reports are off. Delete this file, or run `feedback on`, to turn them on.\n");
+    writeFileSync(file, "Agent feedback reports are off. Run `feedback on` to allow a configured receiver.\n");
   }
 }

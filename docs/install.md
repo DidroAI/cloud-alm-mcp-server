@@ -3,9 +3,7 @@
 Every way to install the server, one per client. Back to the
 [README](../README.md).
 
-Configurations written during the beta name `cloud-alm-mcp-server@beta`,
-which stays on 0.1.0. Run `npx -y cloud-alm-mcp-server setup` again to switch
-them to the release line.
+Setup preserves explicit npm version pins during key rotation. For an older `@beta` entry, rerun setup to update a supported JSON configuration. For Codex, change the package spec in the existing registration if you want to switch release lines.
 
 The key, in every channel: a service key of the "SAP Cloud ALM API" instance
 in SAP BTP, downloaded as a JSON file.
@@ -22,8 +20,8 @@ In a terminal, setup asks three questions:
    the window), paste the key (it is not shown), use a key found in
    `~/Downloads` from the last week, or keep the one saved before. "I don't
    have a key yet" says how to get one and asks again.
-2. **Which apps?** Claude Code, Codex, Claude Desktop and Cursor, the ones
-   installed, all ticked.
+2. **Which apps?** Choose from the installed clients. If only one is found,
+   it is preselected.
 3. **The skills too?** The workflows in `skills/` (fit-gap, workshop
    preparation, status report, test readiness…), so the assistant uses one on
    its own when a request matches. They are copied to where the chosen apps
@@ -50,12 +48,7 @@ question to ask, and whether reports about tool problems are on
 
 Setup asks nothing when an AI agent runs it, in CI, through a pipe, or with
 `--no-input`; `setup -` reads the key from standard input and asks nothing
-either. It then takes the file named, else the newest key in `~/Downloads`
-from the last week, else the key saved before; adds the server to every app
-installed; and installs the skills. Without a key it stops and says so. A
-key it found on its own is not used when its addresses are not SAP's, and
-never replaces a saved key of another tenant: name the file, or pass
-`--force`.
+either. For unattended setup, name the key file and pass `--client` to select the apps. If a discovered key differs from the saved one, name the intended file explicitly or use `--force` after checking the binding. Multiple candidate files or client apps require an explicit choice. Use `--no-skills` to skip copying the workflows.
 
 | Option | Does |
 | --- | --- |
@@ -74,12 +67,7 @@ npx -y cloud-alm-mcp-server uninstall   # remove it and its skills from the clie
 npx -y cloud-alm-mcp-server init <file> # check and save a key, print each client's configuration; changes no app
 ```
 
-`doctor` prints one line per check: Node, Key (where the key is, and a
-warning when others can read the file), API, Token, Scopes (the tools the
-key cannot fully serve), Writes (the write tools the key allows), Read (one
-read of the projects; with several projects, a Project line) and Reports (whether reports about tool problems are
-on, and the command to switch them). It ends with `Ready.` or `Setup has
-problems.`
+Run `doctor` to check the saved key, SAP token exchange, scopes, reads and the local MCP handshake. Its output distinguishes ready, partial access and failures.
 
 ## Paste a prompt into your agent
 
@@ -103,10 +91,7 @@ Claude Desktop warns that the extension gets access to your computer and
 that its developer information is not verified by Anthropic. It shows this
 for every extension installed from a file rather than from Anthropic's
 directory. The extension runs `dist/cli.js` from this repository on your
-machine. It connects to SAP and, when your assistant sends a report about a
-tool problem, to `https://docs.didro.ai/cloud-alm/feedback`
-([turning reports off](#reports-about-tool-problems),
-[PRIVACY.md](../PRIVACY.md)). Each release is built by GitHub Actions from a
+machine. It connects directly to SAP. [Data flow](../PRIVACY.md). Each release is built by GitHub Actions from a
 tagged commit.
 
 Badge:
@@ -240,46 +225,9 @@ log):
 
 ## Reports about tool problems
 
-Since 0.3.1 a local install offers the assistant one more tool,
-`calm_report_feedback`, on by default in every install channel above. When
-the assistant runs into a problem with a tool it can post a short report to
-`https://docs.didro.ai/cloud-alm/feedback`: the tool's name, the outcome (blocked,
-recovered, or completed with extra work), an observation, optionally a
-suggestion, the server's version and a random report ID. The assistant
-writes the observation and the suggestion; the server adds no data from
-your tenant and sends no token or key. Nothing is sent in the background,
-and one running server sends ten reports at most.
-Details: [PRIVACY.md](../PRIVACY.md).
+Reports are off by default. To offer `calm_report_feedback`, the operator must configure `CALM_FEEDBACK_URL` for their own receiver. The report contains a tool name, outcome, assistant-written observation, optional suggestion, version and random ID. Free text can include sensitive words. [Privacy](../PRIVACY.md).
 
-```sh
-npx -y cloud-alm-mcp-server feedback        # say whether reports are on
-npx -y cloud-alm-mcp-server feedback off    # turn them off
-npx -y cloud-alm-mcp-server feedback on     # turn them back on
-```
-
-`feedback off` writes a marker file, `feedback-off`, next to the
-saved key (`~/.config/cloud-alm-mcp-server/`, or
-`%APPDATA%\cloud-alm-mcp-server\` on Windows). Every copy of the server
-started on this computer looks there, whichever way it was installed.
-`CALM_FEEDBACK=off` in one app's server entry turns reports off for that
-app only. Either way the tool is no longer offered to the assistant; start
-a new chat (quit and reopen Claude Desktop) for the change to take effect.
-Running `setup` again writes the app's entry anew, without `CALM_FEEDBACK`;
-`feedback off` stays.
-
-| Installed with | Turn reports off |
-| --- | --- |
-| `setup`, or an entry added by hand (Claude Code, Codex, Claude Desktop, Cursor, VS Code) | `feedback off`, or add `"CALM_FEEDBACK": "off"` to the `env` of the `cloud-alm` entry in that app's configuration (in Codex's `config.toml`: `CALM_FEEDBACK = "off"` in the entry's `env`) |
-| Claude Desktop extension (.mcpb) | Switch off "Send Didro short reports about tool problems" in the extension's settings, or `feedback off` |
-| Claude Code plugin | Switch off the same option in the plugin's settings, or `feedback off` |
-| MCP Registry | Set `CALM_FEEDBACK` to `off` where your client asks for the server's variables, or `feedback off` |
-
-`doctor` and `feedback` show the computer-wide setting (and `CALM_FEEDBACK`
-only when it is set in the shell they run in); a switch set inside one app
-is not visible to them. To send the reports to a receiver of your own
-instead of Didro, set `CALM_FEEDBACK_URL` (below). Over HTTP
-(`cloud-alm-mcp-server http`) the tool exists only when `CALM_FEEDBACK_URL`
-is set.
+For stdio clients, `feedback off` disables the tool across the computer. `feedback on` removes that preference and still requires a receiver. `CALM_FEEDBACK=off` disables it for one stdio configuration. Restart the client after changing the setting.
 
 ## Environment variables
 
@@ -293,9 +241,9 @@ in the shell that starts the server.
 | `CALM_WEB_URL` | stdio, HTTP | The address of your Cloud ALM UI, for the links to items: `https://<tenant>.<region>.alm.cloud.sap`. Unset: derived from the service key in stdio mode; over HTTP a request can send `X-Calm-Web-Url`. Other hosts are ignored |
 | `CALM_CONTENT_PRESENTATION` | stdio, HTTP | `explicit`: read tools open no card, and the assistant shows a card of its final selection with `calm_show` ([Tools](tools.md#links-words-and-cards)). Unset or any other value: lists and item details open as cards on their own |
 | `CALM_APPROVAL` | stdio | `card`: changes can only be approved in the approval card. `chat` or unset: the card where the app shows one with working buttons, else the chat. Any other value stops the server at start ([Tools](tools.md#approving-writes)) |
-| `CALM_FEEDBACK` | stdio | `off`: no reports about tool problems from this server entry, and no `calm_report_feedback` tool. Any value other than `on`, `1`, `true` or `yes` counts as off. Unset: on, unless `feedback off` was run |
-| `CALM_FEEDBACK_URL` | stdio, HTTP | Send the reports to this receiver instead of Didro: an `https://` address (plain `http://` only on localhost) without credentials, query or fragment. Over HTTP, reports exist only when it is set |
-| `CALM_FEEDBACK_TOKEN` | stdio, HTTP | Sent as `Authorization: Bearer …` to the receiver in `CALM_FEEDBACK_URL`. Never sent to Didro's inbox |
+| `CALM_FEEDBACK` | stdio | `off`: no reports about tool problems from this server entry, and no `calm_report_feedback` tool. Any value other than `on`, `1`, `true` or `yes` counts as off. Unset: enabled only with a configured receiver and no local opt-out |
+| `CALM_FEEDBACK_URL` | stdio, HTTP | Opt in to reports by configuring your receiver: an `https://` address (plain `http://` only on localhost) without credentials, query or fragment. Over HTTP, reports exist only when it is set |
+| `CALM_FEEDBACK_TOKEN` | stdio, HTTP | Sent as `Authorization: Bearer …` to the receiver in `CALM_FEEDBACK_URL` |
 | `CALM_API_URL` | HTTP | The Cloud ALM API address for requests without an `X-Calm-Api-Url` header, e.g. `https://eu20.alm.cloud.sap/api`. In stdio mode the address comes from the service key |
 | `PORT`, `HOST` | HTTP | Where to listen. Default `127.0.0.1:3333` |
 
@@ -309,9 +257,7 @@ to anything but `0`, `false`, `no` or `off` (`CLAUDECODE`, `CODEX_SANDBOX`,
 ## Privacy line
 
 A local install connects to your key's SAP token host and to your Cloud ALM
-API (`*.alm.cloud.sap`). Unless you turned reports off, it also posts to
-`https://docs.didro.ai/cloud-alm/feedback` when your assistant sends a report about a
-tool problem ([above](#reports-about-tool-problems)). Started through `npx`
+API (`*.alm.cloud.sap`). An operator may also enable [optional reports](#reports-about-tool-problems) to their own receiver. Started through `npx`
 (every channel except the Claude Desktop extension), npm asks
 registry.npmjs.org for the current version at each start. What the tools
 return goes to the AI model your client uses. See

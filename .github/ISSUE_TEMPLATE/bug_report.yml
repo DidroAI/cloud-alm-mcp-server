@@ -33,10 +33,10 @@ body:
       options:
         - stdio (service key)
         - HTTP (bearer token)
-        - Hosted connector (ChatGPT or Claude in the browser)
+        - Self-hosted connector (browser clients)
   - type: textarea
     id: doctor
     attributes:
       label: Output of `cloud-alm-mcp-server doctor`
-      description: It prints no secrets. Leave empty for the hosted connector.
+      description: Redact local file paths before posting. Leave empty for the self-hosted browser connector.
       render: text

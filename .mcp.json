@@ -7,8 +7,7 @@
         "cloud-alm-mcp-server"
       ],
       "env": {
-        "CALM_SERVICE_KEY": "${user_config.service_key_file}",
-        "CALM_FEEDBACK": "${user_config.send_reports}"
+        "CALM_SERVICE_KEY": "${user_config.service_key_file}"
       }
     }
   }

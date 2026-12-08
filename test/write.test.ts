@@ -8,6 +8,7 @@ import {
   DEF,
   DOC,
   FEATURE,
+  fakeCloudAlm,
   fakeWritableTenant,
   NEW_ACTIVITY,
   NEW_DOC,
@@ -18,16 +19,17 @@ import {
   REQ_DOC_LINK,
   TC2,
   TC2_LINK,
+  TENANT,
   TEST_CASE_MODIFIED_AT,
   US1,
   US1_REQ_RELATION,
   US2,
 } from "./tenant.js";
 
-async function connect(options: ServerOptions = { writeMode: "on" }, forbid: string[] = []) {
+async function connect(options: ServerOptions = { writeMode: "on" }, forbid: string[] = [], readFetch?: typeof fetch) {
   const fake = fakeWritableTenant({ forbid });
   const grant = { accessToken: "t", baseUrl: BASE_URL };
-  const calm = new CloudAlm(grant, { fetch: fake.fetcher });
+  const calm = new CloudAlm(grant, { fetch: readFetch ?? fake.fetcher });
   const writer = new CloudAlmWriter(grant, { fetch: fake.fetcher });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createServer(calm, { writer, approval: "off", ...options }).connect(serverSide);
@@ -94,6 +96,25 @@ describe("write mode", () => {
     });
     expect(noDesc.error).toBe(true);
     expect(writes).toEqual([]);
+  });
+
+  test("all creation tools require a readable duplicate list, both at preview and execution", async () => {
+    const cases = [
+      ["calm_create_task", "calm-tasks/v1/tasks", { title: "Existing", type: "requirement" }],
+      ["calm_create_document", "calm-documents/v1/Documents", { title: "Existing", content: "Details" }],
+      ["calm_create_feature", "calm-features/v1/Features", { title: "Existing" }],
+      ["calm_create_test_case", "calm-testmanagement/v1/AutomatedTestCases", testCase],
+    ] as const;
+    for (const [tool, path, input] of cases) {
+      const { fetch } = fakeCloudAlm({ ...TENANT, [path]: new Response(null, { status: 403 }) });
+      const { call, writes } = await connect({ writeMode: "on" }, [], fetch);
+      for (const dryRun of [true, false]) {
+        const result = await call(tool, { ...input, dryRun });
+        expect(result.error).toBe(true);
+        expect(result.text).toContain("cannot check for duplicates");
+      }
+      expect(writes).toEqual([]);
+    }
   });
 
   test("dry-run mode turns every write into a preview", async () => {
