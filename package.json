@@ -54,6 +54,7 @@
   "files": [
     "dist",
     "assets/icon.png",
+    "assets/didro-wordmark.svg",
     "!dist/**/*.map",
     "README.md",
     "CHANGELOG.md",

@@ -67,7 +67,7 @@ service in the subaccount of the user's Cloud ALM tenant, with a service
 binding whose JSON is downloaded. Creating it needs admin rights in that
 subaccount. Point the user to
 https://github.com/DidroAI/cloud-alm-mcp-server/blob/main/docs/service-key.md
-(step by step, with a video and an e-mail to send to their BTP admin), and
+(step by step, with an email to send to their BTP administrator), and
 stop until they have the file.
 
 ## Undo

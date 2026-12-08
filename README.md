@@ -1,4 +1,6 @@
-<img src="assets/icon.png" alt="" width="72" align="right">
+<div align="center">
+
+<img src="assets/icon.png" alt="" width="72">
 
 # SAP Cloud ALM for your AI assistant
 
@@ -7,13 +9,17 @@
 [![MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 Ask Codex or Claude about your SAP Cloud ALM project and review proposed changes
-field by field before approving them. Didro maintains the open-source
-[MCP](https://modelcontextprotocol.io) connector. You run it on your computer
-or host it on your organisation’s infrastructure. It connects directly to SAP.
+field by field before approving them. Run the open-source
+[MCP](https://modelcontextprotocol.io) connector on your computer or host it on
+your organisation’s infrastructure. It connects directly to SAP.
+
+<p align="right">By <a href="https://didro.ai"><img src="assets/didro-wordmark.svg" alt="Didro" width="76"></a></p>
+
+</div>
 
 | Where you want to use it | Get started |
 | --- | --- |
-| Local assistant, with your tenant | With Node.js 22+ and a SAP BTP service key, run `npx -y cloud-alm-mcp-server setup`. [Installation](#2-install) |
+| Local assistant, with your tenant | [Paste the setup prompt into Codex or Claude Code](#let-your-coding-assistant-set-it-up), or [run setup yourself](#2-install). |
 | Try it without credentials | Add `npx -y cloud-alm-mcp-server demo` as a local MCP server in Codex or Claude Code, then open a new chat. [Setup and sample questions](docs/hosted-preview.md) |
 | Browser client, for your team | Deploy the [read-only OAuth connector](hosted/README.md) under your own HTTPS domain. Your organisation operates the endpoint and session database. |
 
@@ -29,10 +35,6 @@ or host it on your organisation’s infrastructure. It connects directly to SAP.
 <img src="docs/images/overview-light.png" alt="Project overview card: findings, project status and expandable breakdowns" width="49%">
 <img src="docs/images/update-light.png" alt="Approval card: a user story's priority from high to very high and a new comment, with Reject and Approve" width="49%">
 </p>
-
-> MIT licence. An independent open-source project, not
-> affiliated with or endorsed by SAP. SAP and SAP Cloud ALM are trademarks of
-> SAP SE.
 
 ## How it works
 
@@ -67,13 +69,18 @@ that cannot fetch more pages. For a text answer or an export, the assistant can 
 
 Tool-problem reports are off by default. An operator can explicitly configure their own receiver. [Report settings](docs/install.md#reports-about-tool-problems).
 
-## Setup in 2 minutes (video)
+## Let your coding assistant set it up
 
-https://github.com/user-attachments/assets/302faf0d-5347-4bf3-ae41-ce079fe7469c
+Download your [SAP BTP service key](#1-get-a-service-key), then copy and paste
+this prompt into Codex or Claude Code.
 
-Every click in SAP BTP, then `setup` in a terminal, or one prompt to your
-coding agent. The video shows an earlier installer. Use the commands below for the current client and key selection. With narration, 2 minutes. No player here?
-[Open the video file](docs/media/setup-tutorial.mp4).
+```text
+Set up the SAP Cloud ALM MCP server for me in this coding assistant.
+Follow https://github.com/DidroAI/cloud-alm-mcp-server/blob/main/docs/agent-setup.md.
+Run npx -y cloud-alm-mcp-server setup and ask for the path to my SAP BTP service key only if needed. Never open, print or upload the key file.
+Run npx -y cloud-alm-mcp-server doctor to verify the connection.
+Tell me what to restart so I can ask in a new chat, “Which Cloud ALM projects can I access?”
+```
 
 ## 1. Get a service key
 
@@ -81,9 +88,8 @@ Someone with admin rights in the SAP BTP subaccount of your Cloud ALM tenant
 creates an instance of the **SAP Cloud ALM API** service with the scopes in
 [scopes/read-only.json](scopes/read-only.json) (or
 [read-write.json](scopes/read-write.json)), creates a binding, and downloads
-its JSON. Step by step, with an e-mail you can send to your BTP admin:
-[docs/service-key.md](docs/service-key.md), or watch it in the
-[setup video](#setup-in-2-minutes-video).
+its JSON. The service key guide includes the steps and an email you can send
+to your BTP administrator. [Service key guide](docs/service-key.md)
 
 ## 2. Install
 
@@ -123,19 +129,6 @@ Or pick your client:
 | Codex | `setup` adds it; by hand: `codex mcp add cloud-alm -- npx -y cloud-alm-mcp-server` |
 
 All channels, by hand and in detail: [docs/install.md](docs/install.md).
-
-### Or let your agent do it
-
-Download the key, then paste this into Claude Code, Codex, Cursor's agent or
-any assistant with a terminal:
-
-```text
-Set up the SAP Cloud ALM MCP server for me: run `npx -y cloud-alm-mcp-server setup` and follow what it prints (instructions for agents: https://github.com/DidroAI/cloud-alm-mcp-server/blob/main/docs/agent-setup.md). Never open or print my service key file.
-```
-
-Tested with Codex and Claude Code: they run `setup`, check with `doctor`,
-and tell you what to restart, without reading the key.
-[What the agent follows](docs/agent-setup.md).
 
 ## 3. Ask
 
@@ -234,6 +227,12 @@ More: [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md).
 - [Cloud ALM API notes, errors and limits](docs/cloud-alm-api.md)
 - [Contributing](CONTRIBUTING.md), [Changelog](CHANGELOG.md), [Code of conduct](CODE_OF_CONDUCT.md)
 
-## Licence
+## Licence and trademarks
 
-MIT: see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/DidroAI/sap-ui-mcp/blob/main/LICENSE). Built by [Didro](https://didro.ai/).
+
+Didro is a company building AI software that gives IT teams a living model of their SAP systems and business processes. Teams can use it to see what a change could affect, then design and run the tests needed to validate it.
+
+Happy to chat to anyone interested in AI to improve SAP transformation: [pierre@didro.eu](mailto:pierre@didro.eu)
+
+This project is not affiliated with, endorsed by or sponsored by SAP SE. SAP, SAP GUI, SAP Fiori, SAPUI5, SAP S/4HANA, ABAP and other SAP products and services mentioned here are trademarks or registered trademarks of SAP SE (or an SAP affiliate company) in Germany and other countries. All other names are the property of their owners.

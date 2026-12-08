@@ -2,12 +2,6 @@
 
 For whoever administers the SAP BTP subaccount of your Cloud ALM tenant. Back to the [README](../README.md).
 
-The setup video (2 minutes, with sound) shows every click below:
-
-https://github.com/user-attachments/assets/302faf0d-5347-4bf3-ae41-ce079fe7469c
-
-No player here? [Open the video file](media/setup-tutorial.mp4).
-
 Cloud ALM's APIs take an OAuth token from a **service key** of the "SAP Cloud
 ALM API" service, created in the BTP subaccount where your Cloud ALM tenant
 lives. Nothing is deployed; the instance only registers an OAuth client.
