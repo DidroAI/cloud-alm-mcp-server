@@ -812,7 +812,7 @@ export async function createFeature(
 ) {
   const snap = await snapshot(calm, input.projectId, o);
   const features = await snap.features();
-  requireComplete(snap);
+  requireComplete(snap, "features");
   const title = input.title.trim();
   const duplicate = features.find((f) => (f.title ?? "").trim().toLowerCase() === title.toLowerCase());
   if (duplicate)
@@ -919,7 +919,7 @@ export async function createDocument(
 ) {
   const snap = await snapshot(calm, input.projectId, o);
   const documents = await snap.documents();
-  requireComplete(snap);
+  requireComplete(snap, "documents");
   const title = input.title.trim();
   const duplicate = documents.find((d) => (d.title ?? "").trim().toLowerCase() === title.toLowerCase());
   if (duplicate) throw new CloudAlmError("bad_request", `a document with this title exists: ${duplicate.displayId}; no duplicate is created`);

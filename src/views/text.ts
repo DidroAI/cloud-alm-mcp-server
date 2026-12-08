@@ -151,7 +151,8 @@ export const NOT_IN_PLAN = "not in a test plan";
 export function resultWords(r: TestResult): string {
   const status = r.status.toLowerCase();
   if (status === "initial") return "not run";
-  return `${status}${r.steps ? `, ${r.passed} of ${r.steps} steps passed` : ""}`;
+  if (status === "unknown") return "unknown";
+  return `${status}${r.steps && r.passed !== null ? `, ${r.passed} of ${r.steps} steps passed` : ""}`;
 }
 
 /** "failed, 3 of 4 steps passed in UAT cycle 1" for each plan the test case is in. */

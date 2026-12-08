@@ -1,0 +1,99 @@
+[
+  {
+    "id": "plan-verdict",
+    "answer": "Dans le plan de démonstration « UAT cycle 1 » :\néchec = 8-1-1\nréussite = 8-1-2\nsans résultat = 8-1-3",
+    "calls": [
+      {
+        "tool": "calm_list",
+        "args": {
+          "types": [
+            "test_plan"
+          ],
+          "query": "UAT cycle 1"
+        }
+      },
+      {
+        "tool": "calm_get",
+        "args": {
+          "ids": [
+            "8-3-1"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "defect-test",
+    "answer": "Dans les données de démonstration, le défaut 3-4 provient du cas 8-1-1 « Order blocked by credit limit ».",
+    "calls": [
+      {
+        "tool": "calm_trace",
+        "args": {
+          "id": "3-4"
+        }
+      }
+    ]
+  },
+  {
+    "id": "manual-step",
+    "answer": "Dans le cas de démonstration 8-1-2, l’action 1.1 est « Open the worklist ». Le résultat attendu est « The order is listed ».",
+    "calls": [
+      {
+        "tool": "calm_get",
+        "args": {
+          "ids": [
+            "8-1-2"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "feature-transport",
+    "answer": "Dans les données de démonstration, la fonctionnalité « Credit management » porte l’identifiant 6-1. Sa fiche indique l’ordre de transport DEVK900123.",
+    "calls": [
+      {
+        "tool": "calm_list",
+        "args": {
+          "types": [
+            "feature"
+          ],
+          "query": "Credit management"
+        }
+      },
+      {
+        "tool": "calm_get",
+        "args": {
+          "ids": [
+            "6-1"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "paged-tests",
+    "answer": "Le projet de démonstration contient quatre cas. La première page donne 8-1-1 et 8-1-2, tous deux manuels. La deuxième et dernière page donne 8-1-3 (manuel) et 8-2-1 (automatisé).",
+    "calls": [
+      {
+        "tool": "calm_list",
+        "args": {
+          "types": [
+            "test_case"
+          ],
+          "limit": 2
+        }
+      },
+      {
+        "tool": "calm_list",
+        "args": {
+          "types": [
+            "test_case"
+          ],
+          "limit": 2,
+          "offset": 2
+        }
+      }
+    ]
+  }
+]

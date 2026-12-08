@@ -31,7 +31,7 @@ import {
   type Change,
   changeItem,
 } from "./items.js";
-import { capital, clipped, short, statusLabel, typeLabel } from "./text.js";
+import { capital, clipped, resultText, short, statusLabel, typeLabel } from "./text.js";
 
 export type { WriteOptions } from "./items.js";
 
@@ -83,7 +83,7 @@ export async function createTestCase(
   const snap = await snapshot(calm, input.projectId, o);
   const covered = await tasksByRef(snap, input.covers ?? []);
   await snap.testCases();
-  requireComplete(snap);
+  requireComplete(snap, "testCases");
   const existing = (await snap.testCases()).find(
     (t) => (t.title ?? "").trim().toLowerCase() === input.title.trim().toLowerCase(),
   );
@@ -537,7 +537,7 @@ export async function createTask(
       throw new CloudAlmError("bad_request", `${field} must be YYYY-MM-DD`);
   const snap = await snapshot(calm, input.projectId, o);
   const tasks = await snap.tasks();
-  requireComplete(snap);
+  requireComplete(snap, "tasks");
   const title = input.title.trim();
   const duplicate = tasks.find((t) => (t.title ?? "").trim().toLowerCase() === title.toLowerCase() && t.type === TASK_TYPES[input.type]);
   if (duplicate)
@@ -561,9 +561,9 @@ export async function createTask(
     const item = (await itemsByRef(snap, [input.testCase]))[0];
     if (item?.kind !== "testCase") throw new CloudAlmError("bad_request", `${input.testCase} is not a test case`);
     const tc = item.testCase;
-    const [results, links] = await Promise.all([snap.testResults().catch(() => new Map()), snap.defects().catch(() => null)]);
-    const latest = (results.get(tc.id) ?? []) as { status: string; plan: string; passed: number; steps: number }[];
-    found = `Found in test case ${tc.displayId} "${tc.title ?? ""}"${latest.length ? ` (latest: ${latest.map((r) => `${r.status.toLowerCase()}, ${r.passed} of ${r.steps} steps passed in ${r.plan}`).join("; ")})` : ""}.`;
+    const [results, links] = await Promise.all([snap.testResults().catch(() => null), snap.defects().catch(() => null)]);
+    const latest = resultText(results?.get(tc.id));
+    found = `Found in test case ${tc.displayId} "${tc.title ?? ""}"${latest ? ` (latest: ${latest})` : ""}.`;
     const open = (links?.byTestCase.get(tc.id.toLowerCase()) ?? [])
       .map((id) => tasks.find((t) => t.id.toLowerCase() === id))
       .filter((t): t is NonNullable<typeof t> => !!t && !/DONE|CLOSE|NO$|NR$/.test(t.status ?? ""));

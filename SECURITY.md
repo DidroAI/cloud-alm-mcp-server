@@ -52,13 +52,12 @@ The latest release gets fixes.
 
 ## Updates and pinning
 
-`setup` writes `npx -y cloud-alm-mcp-server` into each app, without a
+For a new entry, `setup` writes `npx -y cloud-alm-mcp-server` without a
 version: the app starts the newest release, so fixes arrive without a
 reinstall. The price is trust in each new release at the moment it is
 published. Releases are published from GitHub Actions with npm provenance,
 which `npm audit signatures` checks. To decide yourself when to update, put
-a version in the app's entry (`cloud-alm-mcp-server@<version>`); `setup` run
-again writes the entry without it.
+a version in the app's entry (`cloud-alm-mcp-server@<version>`). Setup preserves explicit version pins in recognised local registrations when rotating a key.
 
 Started with `cloud-alm-mcp-server http` on the loopback address, the server
 answers only to `127.0.0.1`, `localhost` and `[::1]` with its port, and
@@ -79,11 +78,11 @@ reach it through the browser.
 
 ## Hosted connector
 
-Didro's hosted connector for ChatGPT and Claude (the code in `hosted/`)
+The self-hosted browser connector (the code in `hosted/`)
 handles the key differently from a local install: your browser uploads the
-service key file to Didro's server during sign-in. The server exchanges it
+service key file to your operator’s server during sign-in. The server exchanges it
 with SAP once and discards it. It keeps only the temporary SAP token,
-encrypted, for at most one hour; the app gets a separate random token, of
+encrypted. Access expires within one hour. Expired rows are pruned at the next successful link. The app gets a separate random token, of
 which the server stores a digest. The connector has no write tools.
 
 Anyone who can use that connection in the app can read what the key can

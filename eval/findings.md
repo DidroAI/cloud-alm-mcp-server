@@ -107,7 +107,7 @@ only `structuredContent`, so it has to stand on its own.
 
 ## Tenant hygiene (not the server)
 
-Leftover `[mcp-test]` and probe items (3-29, 6-5, 6-6, TC-90 …) and null
+Leftover test items and null
 "ghost" defects in analytics showed up in several answers. Set them to not
 relevant or obsolete.
 

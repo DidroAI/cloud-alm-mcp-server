@@ -12,8 +12,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { ServiceKey } from "../calm/index.js";
-import { type Check, keyChecks, MIN_NODE, nodeCheck } from "./checks.js";
+import { type Check, keyChecks, MIN_NODE, nodeCheck, stdioChecks } from "./checks.js";
 import { cliCommand, clientSnippets, PACKAGE_NAME, packageSpec, version } from "./clients.js";
 import { FEEDBACK_ENV, localFeedback, setLocalFeedback } from "../feedback.js";
 import {
@@ -36,7 +37,7 @@ import {
   configureClient,
   defaultSetupEnv,
   detectClients,
-  findDownloadedKey,
+  findDownloadedKeys,
   installSkills,
   parseClients,
   removeSkills,
@@ -73,6 +74,7 @@ export const HELP = `${PACKAGE_NAME}: an MCP server for SAP Cloud ALM
 
 Usage:
   ${PACKAGE_NAME} [stdio]          Start the MCP server on stdio (default)
+  ${PACKAGE_NAME} demo             Start a local stdio server with synthetic data; no key needed
   ${PACKAGE_NAME} http             Start the streamable HTTP server (bearer per request)
   ${PACKAGE_NAME} setup [file|-]   Check and save the service key, then add the
                                    server to Claude Code, Codex, Claude Desktop
@@ -83,17 +85,15 @@ Usage:
       --no-input                   Ask nothing (agents and scripts)
       --no-skills                  Do not install the skills (fit-gap, status
                                    report…) for Claude Code, Codex and Cursor
-      --force                      Replace a saved key of another tenant
+      --force                      Replace a different saved key
                                    without asking
       --skip-check                 Save without contacting SAP
   ${PACKAGE_NAME} init [file|-]    Check a service key, save it, print client config
       --force                      Replace a key saved before
       --skip-check                 Save without contacting SAP
-  ${PACKAGE_NAME} doctor           Check the setup: Node, key, token, scopes, API;
-                                   say whether reports are on
-  ${PACKAGE_NAME} feedback [on|off]  Short reports from your assistant to Didro about
-                                   tool problems (the server attaches no records):
-                                   say whether they are on, or switch them
+  ${PACKAGE_NAME} doctor           Check Node, key and token; connect over stdio,
+                                   list MCP tools and read the first project
+  ${PACKAGE_NAME} feedback [on|off]  Control reports to a configured CALM_FEEDBACK_URL
   ${PACKAGE_NAME} uninstall        Remove the server and its skills from the clients
                                    setup knows (each changed file is kept as .bak)
       --key                        Also delete the saved service key
@@ -106,8 +106,9 @@ Not installed globally? Put npx in front, as in:
 setup asks for the key: a file, pasted text, a key downloaded to ~/Downloads
 in the last week, or the one saved before; with a file named it starts from
 that file. Run by an agent or a script, or with --no-input, it asks nothing:
-it takes the file named ("-": stdin), else the newest key in ~/Downloads from
-the last week, else the one saved before. init reads the file given, or stdin
+it takes the file named ("-": stdin), else a single recent key in ~/Downloads,
+else the one saved before. With multiple recent keys, name the file. With
+multiple apps, name the clients using --client. init reads the file given, or stdin
 ("-", or nothing: paste it, then Ctrl-D). The key is saved, readable only by
 you, at:
   ${"$"}${CONFIG_DIR_ENV}/service-key.json, else ~/.config/${PACKAGE_NAME}/service-key.json
@@ -126,8 +127,8 @@ Environment:
                      never by a yes in the chat. "chat" or unset: the card
                      where the app shows one with working buttons, else the chat
   ${FEEDBACK_ENV}=off  no reports about tool problems from this client
-  CALM_FEEDBACK_URL  send the reports to this https receiver instead of
-                     Didro (http mode: reports exist only when it is set)
+  CALM_FEEDBACK_URL  offer reports to this explicitly configured receiver
+                     (reports are off without a URL)
   CALM_FEEDBACK_TOKEN  bearer token for the receiver in CALM_FEEDBACK_URL
   PORT, HOST         http mode: where to listen (default 127.0.0.1:3333)
   CALM_API_URL       http mode: API address when no X-Calm-Api-Url header
@@ -325,21 +326,21 @@ async function askForKey(io: Io, e: SetupEnv, p: Prompts): Promise<KeyInput | un
   const saved = savedKeyPath(io.env);
   for (;;) {
     // Looked up again each time round: the user may just have downloaded it.
-    const { key: found } = findDownloadedKey([join(e.home, "Downloads")]);
+    const { paths } = findDownloadedKeys([join(e.home, "Downloads")]);
     let savedText: string | undefined;
     let savedTenant: string | undefined;
     try {
       savedText = readFileSync(saved, "utf8");
       savedTenant = tenantName(parseServiceKeyText(savedText, saved));
     } catch {}
-    const options: Choice<"found" | "saved" | "file" | "paste" | "none">[] = [];
-    if (found) {
-      const text = readFileSync(found.path, "utf8");
+    const options: Choice<string>[] = [];
+    for (const path of paths) {
+      const text = readFileSync(path, "utf8");
       if (text.trim() !== savedText?.trim())
         options.push({
-          value: "found",
-          label: `Use ${basename(found.path)} from Downloads`,
-          hint: tenantName(parseServiceKeyText(text, found.path)),
+          value: path,
+          label: `Use ${basename(path)} from Downloads`,
+          hint: tenantName(parseServiceKeyText(text, path)),
         });
     }
     if (savedTenant) options.push({ value: "saved", label: "Keep the key saved before", hint: savedTenant });
@@ -350,8 +351,7 @@ async function askForKey(io: Io, e: SetupEnv, p: Prompts): Promise<KeyInput | un
     );
     const source = await p.select("Which Cloud ALM service key do you want to use?", options);
     if (source === undefined) return undefined;
-    if (source === "found" && found)
-      return { text: readFileSync(found.path, "utf8"), origin: `The file ${found.path}`, file: found.path };
+    if (paths.includes(source)) return readKeyInput(io, source);
     if (source === "saved" && savedText) return { text: savedText, origin: `The file ${saved}`, file: saved };
     if (source === "file") {
       const read = (value: string) => readFileSync(typedPath(value, e.platform), "utf8");
@@ -514,7 +514,7 @@ async function wizard(io: Io, flags: Flags, e: SetupEnv, p: Prompts, named?: Key
     const picked = await p.multiselect(
       "Add Cloud ALM to which apps?",
       detected.map((client) => ({ value: client, label: LABEL[client] })),
-      detected,
+      detected.length === 1 ? detected : [],
     );
     if (picked === undefined) {
       p.cancel("Setup cancelled. The key is saved; no app was changed.");
@@ -542,19 +542,20 @@ async function wizard(io: Io, flags: Flags, e: SetupEnv, p: Prompts, named?: Key
       .map((s) => `${s.client}: ${s.where}\n${s.text.replace(/^/gm, "  ")}`)
       .join("\n\n");
   const done: Client[] = [];
-  const failed: Client[] = [];
+  const failed: string[] = [];
   if (clients.length) {
     const results: string[] = [];
     for (const client of clients) {
       const r = await configureClient(client, e, target, spec, writeConfigFile);
       results.push(`${r.ok ? MARK.ok : MARK.fail} ${r.label.padEnd(14)} ${r.detail}`);
-      (r.ok ? done : failed).push(client);
+      if (r.ok) done.push(client);
+      else failed.push(r.recovery ? `${r.label}: ${r.recovery}` : byHand([r.label]));
     }
     const missing = CLIENTS.filter((c) => !detected.includes(c)).map((c) => LABEL[c]);
     if (withSkills) results.push(...addSkills(done, e));
     if (missing.length && !flags.clients) results.push(`Not found on this computer: ${missing.join(", ")}.`);
     p.info(results.join("\n"));
-    if (failed.length) p.note(byHand(failed.map((c) => LABEL[c])), "Add these by hand");
+    if (failed.length) p.note(failed.join("\n\n"), "Finish setup by hand");
   } else if (!detected.length && !flags.clients) {
     p.warn("No AI app was found on this computer.");
     p.note(byHand(snippets.map((s) => s.client)), "Add the server to your app by hand");
@@ -571,10 +572,10 @@ async function wizard(io: Io, flags: Flags, e: SetupEnv, p: Prompts, named?: Key
   const reports = localFeedback(io.env, configDir(io.env, e.platform));
   if (reports.on)
     p.info(
-      "Your assistant can send Didro short reports about tool problems.\n" +
+      "Your assistant can send short reports about tool problems to your configured receiver.\n" +
         `The server attaches no records, credentials or chat text; the sentences are the assistant's. Turn them off with: ${cli(io)} feedback off`,
     );
-  p.outro(failed.length ? "Finished, with apps to add by hand." : done.length ? "Cloud ALM is ready." : "The key is saved.");
+  p.outro(failed.length ? "The key is saved. Some apps need manual setup." : done.length ? "Cloud ALM is ready." : "The key is saved.");
   return failed.length ? 1 : 0;
 }
 
@@ -605,14 +606,19 @@ async function setup(io: Io, args: string[]): Promise<number> {
   if (arg) input = await readKeyInput(io, arg);
   else {
     // Downloads only: a key planted in a cloned repository is never picked up.
-    const { key: found, unreadable } = findDownloadedKey([join(e.home, "Downloads")]);
+    const { paths, unreadable } = findDownloadedKeys([join(e.home, "Downloads")]);
+    const [found] = paths;
+    if (paths.length > 1) {
+      io.err(`Found ${paths.length} recent service keys in Downloads. Name the one to use: ${cli(io)} setup <file>`);
+      return 1;
+    }
     if (found) {
-      io.out(`Service key: ${found.path}${found.others ? ` (the newest of ${found.others + 1})` : ""}`);
-      input = { text: readFileSync(found.path, "utf8"), origin: `The file ${found.path}`, file: found.path };
+      io.out(`Service key: ${found}`);
+      input = await readKeyInput(io, found);
       // A file nobody named is used only when it is plainly SAP's: anyone can drop a file into Downloads.
       const foreign = notSap(parseServiceKeyText(input.text, input.origin));
       if (foreign) {
-        io.err(`${found.path} points to ${foreign}, which is not an SAP address, so it was not used. To use it anyway, name it: ${cli(io)} setup <file>`);
+        io.err(`${found} points to ${foreign}, which is not an SAP address, so it was not used. To use it anyway, name it: ${cli(io)} setup <file>`);
         return 1;
       }
     } else if (existsSync(saved)) {
@@ -641,31 +647,36 @@ async function setup(io: Io, args: string[]): Promise<number> {
     }
   }
 
-  // Say which tenant the key opens; a key found on its own may replace a
-  // saved key of the same tenant (a rotation), not one of another tenant.
+  // Two bindings in the same tenant can have very different permissions.
   const key = parseServiceKeyText(input.text, input.origin);
   const tenant = tenantOf(key);
   io.out(`Tenant: ${tenant}`);
   const foreign = notSap(key);
   if (foreign) io.err(`! The key points to ${foreign}, which is not an SAP address. Use only keys you downloaded from SAP BTP.`);
   if (!arg && !flags.force && existsSync(saved)) {
-    let before: string | undefined;
+    let before: ServiceKey | undefined;
     try {
-      before = tenantOf(parseServiceKeyText(readFileSync(saved, "utf8"), saved));
+      before = parseServiceKeyText(readFileSync(saved, "utf8"), saved);
     } catch {}
-    if (before && before !== tenant) {
-      io.err(`A key for another tenant (${before}) is saved. Name the file to switch tenants (setup <file>) or pass --force.`);
+    if (!isDeepStrictEqual(before, key)) {
+      const savedTenant = before ? tenantOf(before) : undefined;
+      const message = savedTenant && savedTenant !== tenant ? `A key for another tenant (${savedTenant}) is saved.` : "A different key is already saved.";
+      io.err(`${message} Name the file to replace it (setup <file>) or pass --force.`);
       return 1;
     }
+  }
+  const clients = flags.clients ?? (await detectClients(e));
+  if (!flags.clients && clients.length > 1) {
+    io.err(`Several apps were found (${clients.join(", ")}). Add --client <name> or a comma-separated list to your setup command.`);
+    return 1;
   }
   const savedKey = await checkAndSave(io, input, { replace: true, skipCheck: flags.skipCheck });
   if (!savedKey) return 1;
   const target = savedKey.path;
 
   const spec = packageSpec(version());
-  const clients = flags.clients ?? (await detectClients(e));
   if (!clients.length) {
-    io.out("\nNo MCP client found to set up.");
+    io.out(flags.clients ? "\nKey saved. No app was selected." : "\nKey saved. No supported MCP client was found.");
     printSnippets(io, target);
     return 0;
   }
@@ -679,8 +690,11 @@ async function setup(io: Io, args: string[]): Promise<number> {
     if (r.ok) configured.push(client);
     if (!r.ok) {
       failures++;
-      const s = snippets.find((x) => x.client === LABEL[client]);
-      if (s) io.out(`  Add it by hand (${s.where}):\n${s.text.replace(/^/gm, "    ")}`);
+      if (r.recovery) io.out(`  ${r.recovery}`);
+      else {
+        const s = snippets.find((x) => x.client === r.label);
+        if (s) io.out(`  Add it by hand (${s.where}):\n${s.text.replace(/^/gm, "    ")}`);
+      }
     }
   }
   if (!flags.noSkills) for (const line of addSkills(configured, e)) io.out(line);
@@ -786,16 +800,25 @@ async function doctor(io: Io): Promise<number> {
       ? permissionCheck(source.path, platform)
       : { name: "Key", status: "ok", detail: source.label },
   );
-  checks.push(...(await keyChecks(key, fetchOption(io))));
+  checks.push(...(await keyChecks(key, { ...fetchOption(io), readProjects: false })));
+  if (!failed(checks))
+    checks.push(...(await stdioChecks(io.scriptPath ?? process.argv[1] ?? "", io.env)));
   checks.push({ name: "Reports", status: "ok", detail: feedbackLine(io) });
   printChecks(io, checks);
-  io.out(failed(checks) ? "\nSetup has problems." : "\nReady.");
+  if (failed(checks)) io.out("\nSetup has problems.");
+  else {
+    io.out(checks.some(check => check.name === "Read" && check.status === "warn")
+      ? "\nLocal MCP connected with limited project access."
+      : "\nReady. Local MCP project access verified.");
+    io.out('To verify the connection in your chosen app, start a new session and check its Cloud ALM tools.');
+  }
   return failed(checks) ? 1 : 0;
 }
 
 /** Whether the assistant's reports about tool problems are on, and how to switch them. */
 const feedbackLine = (io: Io) => {
   const { on, detail } = localFeedback(io.env, configDir(io.env, io.platform ?? process.platform));
+  if (!io.env.CALM_FEEDBACK_URL) return `${detail}; set CALM_FEEDBACK_URL to use your own receiver`;
   return `${detail}; turn ${on ? "off" : "on"} with: ${cli(io)} feedback ${on ? "off" : "on"}`;
 };
 
@@ -808,7 +831,8 @@ function feedback(io: Io, args: string[]): number {
   const state = localFeedback(io.env, dir);
   io.out(`Reports about tool problems: ${state.detail}.`);
   if (choice) io.out("Start a new chat (quit and reopen Claude Desktop) for it to take effect.");
-  else io.out(`Turn them ${state.on ? "off" : "on"} with: ${cli(io)} feedback ${state.on ? "off" : "on"}`);
+  else if (io.env.CALM_FEEDBACK_URL) io.out(`Turn them ${state.on ? "off" : "on"} with: ${cli(io)} feedback ${state.on ? "off" : "on"}`);
+  if (!io.env.CALM_FEEDBACK_URL) io.out("Set CALM_FEEDBACK_URL to use your own receiver.");
   return 0;
 }
 

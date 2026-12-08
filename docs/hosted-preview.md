@@ -1,11 +1,14 @@
-# Try Cloud ALM cards in Claude or ChatGPT
+# Try the synthetic Cloud ALM project
 
-The demo serves the synthetic **Rollout Example** project through the
-server's read tools. Didro hosts it at
-`https://docs.didro.ai/cloud-alm/demo/mcp` (no sign-in). To run it yourself,
-use a source checkout with Bun, as below. Anyone who can reach the endpoint
-can read the same example. SAP credentials, OAuth, writes, and links to a
-live SAP tenant are outside the demo.
+Start with the **Rollout Example** project on your computer. In Codex, run the following command and start a new chat. For another stdio MCP client, set the command to `npx` and the arguments to `["-y", "cloud-alm-mcp-server", "demo"]`. The demo reads bundled fixtures. It needs no SAP credentials and cannot write.
+
+```sh
+codex mcp add cloud-alm-demo -- npx -y cloud-alm-mcp-server demo
+```
+
+## Try the same data over HTTP
+
+From a source checkout with Bun, start a local preview:
 
 ```sh
 bun install --frozen-lockfile
@@ -47,8 +50,7 @@ Stop the server with Ctrl-C and close your HTTPS forwarding session.
 
 In one terminal run `bun scripts/feedback-inbox.ts`. In another, start the
 demo with `bun scripts/hosted-preview.ts --feedback`. This explicitly adds
-`calm_report_feedback` (the demo has no report tool otherwise, and neither
-has Didro's) and sends observations to the loopback inbox on port 4317. Anyone connected to this demo can submit an observation until it stops.
+`calm_report_feedback` (the demo has no report tool otherwise) and sends observations to the loopback inbox on port 4317. Anyone connected to this demo can submit an observation until it stops.
 Use a private testing session for this exercise.
 
 Ask the assistant to do a multi-step task such as “Group the failed test cases

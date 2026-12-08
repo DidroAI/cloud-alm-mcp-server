@@ -94,7 +94,7 @@ export function stdioFactory(
   const { reader, writer, grants } = clientsFrom(key, options);
   // Links to the Cloud ALM UI: configured, else the tenant the key opens.
   const webUrl = webBaseFrom(env.CALM_WEB_URL) ?? webBaseFromKey(key);
-  // On unless the user turned it off: reports go to Didro's inbox, or the receiver named.
+  // Reports require an operator-configured receiver.
   const feedback = localFeedbackSink(env, configDir(env));
   // The card only, when the user asked for that (CALM_APPROVAL=card).
   const approval = approvalFromEnv(env);

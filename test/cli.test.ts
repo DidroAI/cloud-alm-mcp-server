@@ -74,6 +74,15 @@ function fakeFetch(options: FakeOptions = {}) {
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "calm-cli-"));
+  // Doctor launches a real stdio child. Replace its SAP transport before loading the CLI.
+  writeFileSync(join(dir, "fixture-stdio.mjs"), `
+    import { fakeCloudAlm, TENANT } from ${JSON.stringify(new URL("./tenant.ts", import.meta.url).href)};
+    const status = process.env.TEST_PROJECT_STATUS;
+    const routes = { ...TENANT };
+    if (status) routes["calm-projects/v1/projects"] = status === "empty" ? [] : new Response("{}", { status: Number(status) });
+    globalThis.fetch = fakeCloudAlm(routes).fetch;
+    await import(${JSON.stringify(new URL("../src/cli.ts", import.meta.url).href)});
+  `);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -90,6 +99,7 @@ function io(
     stdinIsTTY: false,
     platform: "linux",
     nodeVersion: "22.12.0",
+    scriptPath: join(dir, "fixture-stdio.mjs"),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   };
   return { io: value, out, err, all: () => [...out, ...err].join("\n") };
@@ -221,6 +231,10 @@ describe("doctor", () => {
     expect(all).toContain("✓ Node    v22.12.0");
     expect(all).toContain(`✓ Key     ${savedKeyPath(t.io.env)}`);
     expect(all).toContain("✓ Token   issued, valid 60 min");
+    expect(all).toContain("✓ MCP     local stdio server connected");
+    expect(all).toContain("calm_projects read 1 project(s)");
+    expect(all).not.toContain("Rollout Example");
+    expect(all).not.toContain("aaaaaaaa-0000-4000-8000-000000000001");
     expect(all).toContain("Ready.");
     expect(all).not.toContain(SECRET);
   });
@@ -251,10 +265,27 @@ describe("doctor", () => {
   test("a 403 on projects means reached but not readable", async () => {
     const t = io({
       fetch: fakeFetch({ projectsStatus: 403 }).fetcher,
-      env: { CALM_SERVICE_KEY: KEY_TEXT },
+      env: { CALM_SERVICE_KEY: KEY_TEXT, TEST_PROJECT_STATUS: "403" },
     });
     expect(await runCommand(t.io, ["doctor"])).toBe(0);
     expect(t.all()).toContain("! Read    API reached; projects refused");
+    expect(t.all()).toContain("Local MCP connected with limited project access.");
+    expect(t.all()).not.toContain("Ready.");
+  });
+
+  test("an empty project list confirms connectivity without claiming access to a project", async () => {
+    const t = io({ fetch: fakeFetch().fetcher, env: { CALM_SERVICE_KEY: KEY_TEXT, TEST_PROJECT_STATUS: "empty" } });
+    expect(await runCommand(t.io, ["doctor"])).toBe(0);
+    expect(t.all()).toContain("zero visible projects");
+    expect(t.all()).not.toContain("Ready.");
+  });
+
+  test("a child that cannot start does not report a working installation", async () => {
+    const t = io({ fetch: fakeFetch().fetcher, env: { CALM_SERVICE_KEY: KEY_TEXT } });
+    t.io.scriptPath = join(dir, "missing-cli.js");
+    expect(await runCommand(t.io, ["doctor"])).toBe(1);
+    expect(t.all()).toContain("✗ MCP");
+    expect(t.all()).not.toContain("Ready.");
   });
 
   test("an unreadable key file fails", async () => {
@@ -439,19 +470,21 @@ describe("setup", () => {
     const exec = async (cmd: string, args: string[]) => {
       calls.push([cmd, ...args].join(" "));
       const installed = (cmd === "claude" && options.claude) || (cmd === "codex" && options.codex);
+      if (installed && cmd === "codex" && args[1] === "get")
+        return { code: 1, stdout: "", stderr: "Error: No MCP server named 'cloud-alm' found." };
       return { code: installed ? 0 : 127, stdout: "", stderr: installed ? "" : "not found" };
     };
     return { home, nodeDir, calls, setup: { home, exec, execPath: join(nodeDir, "node"), env: {} } };
   }
 
-  test("takes the newest key in Downloads, saves it and adds the server to the clients found", async () => {
+  test("takes a single key in Downloads and adds the server to the requested clients", async () => {
     const m = machine({ claude: true, desktop: JSON.stringify({ mcpServers: { other: { command: "x" } }, theme: "dark" }), cursor: true });
     writeFileSync(join(m.home, "Downloads", "notes.json"), '{"a":1}');
     const keyPath = join(m.home, "Downloads", "calm-demo-key.json");
     writeFileSync(keyPath, KEY_TEXT);
     const t = io({ fetch: fakeFetch().fetcher });
     t.io.setup = m.setup;
-    expect(await runCommand(t.io, ["setup"])).toBe(0);
+    expect(await runCommand(t.io, ["setup", "--client", "claude-code,claude-desktop,cursor"])).toBe(0);
     const saved = savedKeyPath(t.io.env);
     const all = t.all();
     expect(all).toContain(`Service key: ${keyPath}`);
@@ -466,7 +499,6 @@ describe("setup", () => {
     expect(desktop.mcpServers["cloud-alm"].env.PATH.split(":")[0]).toBe(m.nodeDir);
     expect(existsSync(join(m.home, ".cursor", "mcp.json"))).toBe(true);
     expect(all).toContain("✓ Claude Code");
-    expect(all).toContain("Not found: Codex");
     expect(all).toContain(`You can now delete ${keyPath}`);
     expect(all).not.toContain(SECRET);
     expect(all).not.toContain(CLIENT_ID);
@@ -488,6 +520,58 @@ describe("setup", () => {
     expect(t.all()).not.toContain("Open a new chat");
     expect(readFileSync(saved, "utf8")).toBe(before);
     expect(readFileSync(config, "utf8")).toBe("{}");
+  });
+
+  test("unattended setup requires an explicit choice of key and client when ambiguous", async () => {
+    const m = machine({ claude: true, cursor: true });
+    const first = join(m.home, "Downloads", "one.json");
+    const second = join(m.home, "Downloads", "two.json");
+    writeFileSync(first, KEY_TEXT);
+    writeFileSync(second, JSON.stringify({ ...KEY, extra: "second" }));
+    const t = io({ fetch: fakeFetch().fetcher });
+    t.io.setup = m.setup;
+    expect(await runCommand(t.io, ["setup"])).toBe(1);
+    expect(t.all()).toContain("2 recent service keys");
+    expect(await runCommand(t.io, ["setup", second])).toBe(1);
+    expect(t.all()).toContain("Several apps were found (claude-code, cursor)");
+    expect(existsSync(savedKeyPath(t.io.env))).toBe(false);
+    expect(m.calls.every(call => call.includes("--version"))).toBe(true);
+    expect(await runCommand(t.io, ["setup", second, "--client", "cursor"])).toBe(0);
+    expect(JSON.parse(readFileSync(savedKeyPath(t.io.env), "utf8")).extra).toBe("second");
+  });
+
+  test("a key rotation keeps the chosen launch version and per-app restrictions", async () => {
+    const original = {
+      command: "npx", args: ["-y", "cloud-alm-mcp-server@0.4.0"],
+      env: { CALM_APPROVAL: "card", CALM_FEEDBACK: "off", CALM_SERVICE_KEY: "/old.json" },
+      alwaysAllow: [], timeout: 55,
+    };
+    const m = machine({ desktop: JSON.stringify({ mcpServers: { "cloud-alm": original } }), cursor: true });
+    const cursor = join(m.home, ".cursor", "mcp.json");
+    writeFileSync(cursor, JSON.stringify({ mcpServers: { "cloud-alm": original } }));
+    const t = io({ fetch: fakeFetch().fetcher });
+    t.io.setup = m.setup;
+    expect(await runCommand(t.io, ["setup", keyFile(), "--client", "cursor,claude-desktop"])).toBe(0);
+    for (const file of [cursor, join(m.home, ".config", "Claude", "claude_desktop_config.json")]) {
+      const current = JSON.parse(readFileSync(file, "utf8")).mcpServers["cloud-alm"];
+      expect(current).toMatchObject({ ...original, env: { ...original.env, CALM_SERVICE_KEY: savedKeyPath(t.io.env) } });
+    }
+  });
+
+  test("a Codex registration with the saved key keeps its tool permissions on rotation", async () => {
+    const m = machine();
+    const t = io({ fetch: fakeFetch().fetcher });
+    const existing = { enabled: true, disabled_tools: ["calm_delete"], transport: {
+      type: "stdio", command: "npx", args: ["-y", "cloud-alm-mcp-server@0.4.0"],
+      env: { CALM_APPROVAL: "card", CALM_SERVICE_KEY: savedKeyPath(t.io.env) },
+    } };
+    t.io.setup = { ...m.setup, exec: async (cmd, args) => {
+      m.calls.push([cmd, ...args].join(" "));
+      return { code: 0, stdout: JSON.stringify(existing), stderr: "" };
+    } };
+    expect(await runCommand(t.io, ["setup", keyFile(), "--client", "codex"])).toBe(0);
+    expect(m.calls).toEqual(["codex mcp get cloud-alm --json"]);
+    expect(t.all()).toContain("kept the existing Codex settings");
   });
 
   test("a failed API read after token exchange is reported separately from missing scopes", async () => {
@@ -555,7 +639,7 @@ describe("setup", () => {
     } };
     expect(await runCommand(t.io, ["setup", keyFile(), "--client", "claude-code,codex"])).toBe(1);
     expect(m.calls.length).toBe(2);
-    expect(m.calls.every(call => call.includes("mcp add"))).toBe(true);
+    expect(m.calls.some(call => call.includes("codex mcp add"))).toBe(false);
   });
 
   test("upgrades Claude Code's existing user registration in place", async () => {
@@ -564,7 +648,8 @@ describe("setup", () => {
     const claudeDir = join(m.home, "claude-profile");
     mkdirSync(claudeDir);
     const path = join(claudeDir, ".claude.json");
-    const before = JSON.stringify({ theme: "dark", mcpServers: { other: { command: "x" }, "cloud-alm": { command: "beta" } } });
+    const before = JSON.stringify({ theme: "dark", mcpServers: { other: { command: "x" },
+      "cloud-alm": { command: "npx", args: ["-y", "cloud-alm-mcp-server@beta"], env: { CALM_APPROVAL: "card" } } } });
     writeFileSync(path, before);
     t.io.setup = { ...m.setup, env: { CLAUDE_CONFIG_DIR: claudeDir }, exec: async () =>
       ({ code: 1, stdout: "", stderr: "MCP server cloud-alm already exists in user config" }) };
@@ -574,6 +659,7 @@ describe("setup", () => {
     expect(after.theme).toBe("dark");
     expect(after.mcpServers.other).toEqual({ command: "x" });
     expect(after.mcpServers["cloud-alm"].args).toEqual(["-y", packageSpec(version())]);
+    expect(after.mcpServers["cloud-alm"].env.CALM_APPROVAL).toBe("card");
   });
 
   /** Scripted answers: each question takes the next one. A function picks from the choices. */
@@ -608,12 +694,35 @@ describe("setup", () => {
     return { prompts, seen, said, all: () => said.join("\n") };
   }
 
+  test.each([
+    ["unattended with an existing entry", false, { code: 0, stdout: '{"enabled":false,"disabled_tools":["calm_delete"]}', stderr: "" }],
+    ["interactive with an existing entry", true, { code: 0, stdout: '{"enabled":false,"disabled_tools":["calm_delete"]}', stderr: "" }],
+    ["unattended with an unreadable entry", false, { code: 1, stdout: "", stderr: "Permission denied" }],
+    ["interactive with an unreadable entry", true, { code: 1, stdout: "", stderr: "Permission denied" }],
+    ["unattended with malformed registration output", false, { code: 0, stdout: "invalid JSON", stderr: "" }],
+  ] as const)("Codex setup advises editing in place when %s", async (_scenario, interactive, response) => {
+    const m = machine();
+    const t = io();
+    const q = asked([]);
+    if (interactive) t.io.prompts = async () => q.prompts;
+    t.io.setup = { ...m.setup, exec: async (cmd, args) => {
+      m.calls.push([cmd, ...args].join(" "));
+      return response;
+    } };
+    expect(await runCommand(t.io, ["setup", keyFile(), "--client", "codex", "--skip-check", "--no-skills"])).toBe(1);
+    expect(m.calls).toEqual(["codex mcp get cloud-alm --json"]);
+    const output = interactive ? q.all() : t.all();
+    expect(output).toContain("edit the existing cloud-alm entry in place");
+    expect(output).toContain(`CALM_SERVICE_KEY to ${savedKeyPath(t.io.env)}`);
+    expect(output).not.toContain("codex mcp add");
+  });
+
   test("at a terminal, offers the key in Downloads instead of taking it, and the apps found", async () => {
     const m = machine({ claude: true, cursor: true });
     const keyPath = join(m.home, "Downloads", "calm-demo-key.json");
     writeFileSync(keyPath, KEY_TEXT);
     const t = io({ fetch: fakeFetch().fetcher });
-    const q = asked(["found", ["cursor"], true]);
+    const q = asked([keyPath, ["cursor"], true]);
     t.io.setup = m.setup;
     t.io.prompts = async () => q.prompts;
     expect(await runCommand(t.io, ["setup"])).toBe(0);
@@ -721,7 +830,7 @@ describe("setup", () => {
     writeFileSync(join(team, "playbook.md"), "team evidence");
     const t = io({ fetch: fakeFetch().fetcher });
     t.io.setup = m.setup;
-    expect(await runCommand(t.io, ["setup", keyFile()])).toBe(0);
+    expect(await runCommand(t.io, ["setup", keyFile(), "--client", "claude-code,codex,cursor"])).toBe(0);
     expect(readFileSync(join(claudeSkills, "cloud-alm-fit-gap", "SKILL.md"), "utf8")).toContain("name: cloud-alm-fit-gap");
     expect(readFileSync(join(team, "playbook.md"), "utf8")).toBe("team evidence");
     expect(existsSync(join(m.home, ".agents", "skills", "cloud-alm-status-report", "SKILL.md"))).toBe(true);
@@ -747,7 +856,7 @@ describe("setup", () => {
 
     const n = io({ fetch: fakeFetch().fetcher });
     n.io.setup = m.setup;
-    expect(await runCommand(n.io, ["setup", keyFile(), "--no-skills"])).toBe(0);
+    expect(await runCommand(n.io, ["setup", keyFile(), "--no-skills", "--client", "claude-code,codex,cursor"])).toBe(0);
     expect(existsSync(join(claudeSkills, "cloud-alm-fit-gap"))).toBe(false);
     expect(n.all()).not.toContain("Skills");
   });
@@ -810,7 +919,7 @@ describe("setup", () => {
     writeFileSync(path, planted);
     // At a terminal the person is asked, with "choose another" first.
     const w = io({ fetch: fakeFetch().fetcher });
-    const q = asked(["found", (options: Choice<boolean>[]) => { expect(options[0]?.label).toBe("Choose another key"); return false; }, undefined]);
+    const q = asked([path, (options: Choice<boolean>[]) => { expect(options[0]?.label).toBe("Choose another key"); return false; }, undefined]);
     w.io.setup = m.setup;
     w.io.prompts = async () => q.prompts;
     expect(await runCommand(w.io, ["setup"])).toBe(1);
@@ -1067,10 +1176,16 @@ describe("setup", () => {
 });
 
 describe("feedback", () => {
-  test("says reports are on, switches them off and on, and doctor shows it", async () => {
-    const t = io({ fetch: fakeFetch().fetcher });
+  test("without a receiver, reports stay off even after feedback on", async () => {
+    const t = io();
+    expect(await runCommand(t.io, ["feedback", "on"])).toBe(0);
+    expect(t.all()).toContain("off (no CALM_FEEDBACK_URL configured)");
+    expect(t.all()).toContain("Set CALM_FEEDBACK_URL");
+  });
+  test("switches reports for a configured receiver off and on, and doctor shows it", async () => {
+    const t = io({ fetch: fakeFetch().fetcher, env: { CALM_FEEDBACK_URL: "https://receiver.example/reports" } });
     expect(await runCommand(t.io, ["feedback"])).toBe(0);
-    expect(t.all()).toContain("Reports about tool problems: on, to Didro");
+    expect(t.all()).toContain("Reports about tool problems: on, to the receiver in CALM_FEEDBACK_URL");
     expect(t.all()).toContain("npx -y cloud-alm-mcp-server feedback off");
     expect(await runCommand(t.io, ["feedback", "off"])).toBe(0);
     expect(t.all()).toContain("Reports about tool problems: off (turned off with `feedback off`).");
@@ -1090,6 +1205,20 @@ describe("feedback", () => {
 });
 
 describe("setup safety", () => {
+  test("a second binding from the same tenant needs an explicit rotation", async () => {
+    const home = join(dir, "rotation");
+    mkdirSync(join(home, "Downloads"), { recursive: true });
+    const t = io({ fetch: fakeFetch().fetcher });
+    t.io.setup = { home };
+    expect(await runCommand(t.io, ["init", keyFile()])).toBe(0);
+    const newFile = join(home, "Downloads", "new.json");
+    writeFileSync(newFile, JSON.stringify({ ...KEY, uaa: { ...KEY.uaa, clientid: "other-binding" } }));
+    expect(await runCommand(t.io, ["setup", "--client", "none"])).toBe(1);
+    expect(t.all()).toContain("A different key is already saved.");
+    expect(JSON.parse(readFileSync(savedKeyPath(t.io.env), "utf8")).uaa.clientid).toBe(CLIENT_ID);
+    expect(await runCommand(t.io, ["setup", newFile, "--client", "none"])).toBe(0);
+    expect(JSON.parse(readFileSync(savedKeyPath(t.io.env), "utf8")).uaa.clientid).toBe("other-binding");
+  });
   test("a key of another tenant found in Downloads does not replace the saved one without --force", async () => {
     const home = join(dir, "home2");
     mkdirSync(join(home, "Downloads"), { recursive: true });

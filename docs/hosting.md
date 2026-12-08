@@ -2,7 +2,7 @@
 
 Local (stdio) with your own key, or as a shared HTTP endpoint where each request brings its own token. Back to the [README](../README.md).
 
-Try the cards with synthetic data: Didro's demo at `https://docs.didro.ai/cloud-alm/demo/mcp`, or [run the demo yourself](hosted-preview.md).
+For a browser client such as ChatGPT or Claude, deploy the [reference OAuth gateway](../hosted/README.md). It takes a service key at sign-in and exposes read-only tools. For a credential-free first run, [try the local demo](hosted-preview.md).
 
 ### stdio, with your own key (default)
 

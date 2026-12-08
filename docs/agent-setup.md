@@ -26,14 +26,7 @@ their package manager), then continue.
 npx -y cloud-alm-mcp-server setup
 ```
 
-Run by an agent, `setup` asks nothing. It looks for the newest service key JSON in `~/Downloads` (downloaded
-in the last 7 days), checks it against SAP, saves it readable only by the
-user, and adds the server to Claude Code, Codex, Claude Desktop and Cursor,
-whichever are installed, and installs the skills (fit-gap, status report…)
-for Claude Code, Codex and Cursor. It prints one line per check and per
-client, never the key. Its last line says whether reports about tool
-problems are on and the command that turns them off; pass that line on to
-the user and do not switch it yourself.
+For unattended setup, pass the path of the intended key and name the client, for example `setup "<key-path>" --client codex`. When setup reports several candidates, ask which to use. It checks the key against SAP and installs only after validation. Report the outcome and the restart instructions.
 
 Read the output:
 
@@ -65,9 +58,7 @@ If the project read succeeded, suggest *"Which Cloud ALM projects can I access?"
 npx -y cloud-alm-mcp-server doctor
 ```
 
-prints the API address, the token, the scopes, the write tools the key allows,
-one read from Cloud ALM, and whether reports about tool problems are on.
-`Ready.` at the end means done.
+checks the token exchange, scopes, SAP reads and local MCP transport without printing a token. Report any partial access shown.
 
 ## No key yet
 

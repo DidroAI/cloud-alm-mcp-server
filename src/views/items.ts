@@ -161,10 +161,12 @@ export function itemLabel(item: Item): string {
 
 export const label = (t: TaskSummary) => `${t.displayId} ${typeLabel(t.type)} "${short(t.title, 70)}"`;
 
-/** Duplicate checks need the whole project: refuse when a list was cut. */
-export function requireComplete(snap: Snapshot) {
-  if (snap.truncated)
-    throw new CloudAlmError("bad_request", "the project has more than 1000 items of a kind; this server cannot check for duplicates, so it does not create");
+/** Creation needs the complete list of existing items of the same kind. */
+export function requireComplete(snap: Snapshot, kind: "tasks" | "features" | "documents" | "testCases") {
+  if (snap.unavailable.has(kind))
+    throw new CloudAlmError("forbidden", `cannot check for duplicates because the project list for ${kind} is not readable`);
+  if (!snap.complete(kind))
+    throw new CloudAlmError("bad_request", `cannot check for duplicates because the project list for ${kind} is incomplete`);
 }
 
 /** After a write succeeded, later failures must not read as "not written". */

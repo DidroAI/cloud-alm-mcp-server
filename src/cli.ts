@@ -34,6 +34,9 @@ if (COMMANDS.includes(mode)) {
     },
     process.argv.slice(2),
   );
+} else if (mode === "demo") {
+  const { demoServer } = await import("./demo.js");
+  serveStdio(demoServer, { onerror: (e) => console.error(e.message) });
 } else if (mode === "stdio") {
   try {
     // Serves 2026-07-28 clients and, on the same pipe, 2025-era ones.

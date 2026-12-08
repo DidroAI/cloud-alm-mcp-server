@@ -82,9 +82,9 @@ export type TestResult = {
   plan: string;
   status: string;
   date: string;
-  passed: number;
-  failed: number;
-  steps: number;
+  passed: number | null;
+  failed: number | null;
+  steps: number | null;
 };
 
 /** Defect ↔ test case links, from the analytics `Defects` dataset. */
@@ -141,7 +141,7 @@ export async function pool<T, R>(
 
 export class Snapshot {
   readonly truncatedParts = new Set<Part>();
-  get truncated() { return this.truncatedParts.size > 0; }
+  unknownTestResults = false;
 
   complete(...parts: Part[]): boolean {
     return parts.every(part => !this.unavailable.has(part) && !this.failed.has(part) && !this.truncatedParts.has(part));
@@ -430,23 +430,24 @@ export class Snapshot {
             if (!id || !plan || plan === "(None)") continue;
             const list = map.get(id) ?? [];
             const date = String(r.date ?? "");
-            const at = list.findIndex((x) => x.plan === plan);
-            // Keep the latest row per test case and plan.
-            if (at >= 0 && (list[at] as TestResult).date >= date) continue;
-            if (at >= 0) list.splice(at, 1);
-            list.push({
-                plan,
-                source: "analytics",
-                status: String(r.status ?? "?"),
-                date,
-                passed: Number(r.passedActions ?? 0),
-                failed: Number(r.failedActions ?? 0),
-                steps: Number(r.allActions ?? 0),
-              });
+            const previous = list.find(x => x.plan === plan);
+            if (previous && previous.date > date) continue;
+            const next: TestResult = {
+              plan, source: "analytics", date, status: String(r.status || "unknown"),
+              passed: Number(r.passedActions ?? 0), failed: Number(r.failedActions ?? 0), steps: Number(r.allActions ?? 0),
+            };
+            if (previous?.date === date) {
+              // Daily rows have no run timestamp. Only retain facts the rows agree on.
+              if (previous.status.toLowerCase() !== next.status.toLowerCase()) previous.status = "unknown";
+              for (const key of ["passed", "failed", "steps"] as const)
+                if (previous[key] !== next[key]) previous[key] = null;
+            } else if (previous) Object.assign(previous, next);
+            else list.push(next);
             map.set(id, list);
           }
           if (map.size) break;
         }
+        this.unknownTestResults = [...map.values()].some(list => list.some(r => r.status.toLowerCase() === "unknown"));
         // A test case assigned to a plan but never run has no analytics row:
         // the plan's assignments say it is in the plan, not yet run.
         const plans = await this.testPlans().catch(() => {

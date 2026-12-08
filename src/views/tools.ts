@@ -11,10 +11,12 @@ import {
   LIBRARY_KINDS,
   type LibraryKind,
   type Project,
+  type StatusEvent,
   type TaskSummary,
 } from "../calm/index.js";
 import {
   listProjects,
+  MAX_ROWS,
   type Part,
   pool,
   resolveProject,
@@ -51,6 +53,8 @@ import { idFromUrl, webUrl } from "./links.js";
 import { byTitleCode, TITLE_CODE } from "./items.js";
 
 export type ViewOptions = {
+  /** Tools exposed by this connection; used for follow-up suggestions. */
+  tools?: readonly string[];
   /** Project used when a call names none (else: the tenant's only project). */
   defaultProject?: string;
   /** Today, for "current" phase; tests pass a fixed date. */
@@ -73,6 +77,8 @@ async function snapshotFor(calm: CloudAlm, projectId: string | undefined, o: Vie
 
 function footer(snap: Snapshot, parts: Part[]): string[] {
   const out: string[] = [];
+  if (parts.includes("testResults") && snap.unknownTestResults)
+    out.push("Some test results are unknown because the latest daily analytics rows contain missing or conflicting statuses.");
   const missing = parts.filter((p) => snap.unavailable.has(p));
   if (missing.length)
     out.push(`Not readable with this key (missing scope): ${missing.join(", ")}.`);
@@ -85,10 +91,6 @@ function footer(snap: Snapshot, parts: Part[]): string[] {
 
 const projectLabel = (p: Pick<Project, "id" | "name">) => `${p.name ?? "?"} [${p.id}]`;
 
-/** Where agents should look for what the project tools do not show. */
-const ELSEWHERE =
-  "SAP service status and outages: calm_landscape. Tenant-wide counts by status, priority, day: calm_analytics.";
-
 // ---------------------------------------------------------------------------
 // calm_overview
 // ---------------------------------------------------------------------------
@@ -96,10 +98,11 @@ const ELSEWHERE =
 export async function overview(calm: CloudAlm, input: { projectId?: string }, o: ViewOptions = {}) {
   const projects = await listProjects(calm, clock(o));
   const lines: string[] = [];
+  const offers = (name: string) => !o.tools || o.tools.includes(name);
   const wanted = input.projectId ?? o.defaultProject;
   if (!wanted && projects.length !== 1) {
     const selection = await projectsView(calm, o);
-    return { text: `${projects.length} projects. Pass projectId for one project's overview. Use calm_projects to search.\n${selection.text}`, data: selection.data };
+    return { text: `${projects.length} projects. Pass projectId for one project's overview.${offers("calm_projects") ? " Use calm_projects to search." : ""}\n${selection.text}`, data: selection.data };
   }
   // The project list is already read: no second read for the project.
   const listed = projects.find((p) => p.id.toLowerCase() === (wanted ?? projects[0]?.id ?? "").toLowerCase());
@@ -154,7 +157,7 @@ export async function overview(calm: CloudAlm, input: { projectId?: string }, o:
   const notInPlan = testCases.filter((t) => !results.get(t.id)?.length).length;
   if (resultsKnown && (latest.length || (casesKnown && notInPlan)))
     lines.push(
-      `Test results (latest per test case and plan): ${counts(latest.map((r) => (r.status.toLowerCase() === "initial" ? "not run" : r.status.toLowerCase()))) || "none"}${casesKnown && notInPlan ? `; ${notInPlan} test case${notInPlan === 1 ? "" : "s"} ${NOT_IN_PLAN}` : ""}`,
+      `Test results (project-wide, latest per test case and plan): ${counts(latest.map((r) => (r.status.toLowerCase() === "initial" ? "not run" : r.status.toLowerCase()))) || "none"}${casesKnown && notInPlan ? `; ${notInPlan} test case${notInPlan === 1 ? "" : "s"} ${NOT_IN_PLAN}` : ""}`,
     );
   if (resultsKnown && assignmentOnly) lines.push(`Includes ${assignmentOnly} current plan assignments with no matching analytics result, counted as not run. Daily analytics omits these assignments.`);
   if (snap.complete("documents")) lines.push(`Documents: ${documents.length}${documents.length ? `: ${documents.slice(0, 8).map((d) => `${d.displayId} "${short(d.title, 50)}" (${documentType(d.documentTypeCode)})`).join("; ")}${documents.length > 8 ? "; …" : ""}` : ""}`);
@@ -173,8 +176,9 @@ export async function overview(calm: CloudAlm, input: { projectId?: string }, o:
     noProcess: tasksKnown && snap.complete("processLinks") ? noProcess : null,
     orphanTestCases: casesKnown ? orphans : null,
   };
-  lines.push(`Gaps: ${gapCounts.untested ?? "unknown"} of ${gapCounts.openRequirementsAndStories ?? "unknown"} open requirements/user stories without a test case; ${gapCounts.noProcess ?? "unknown"} open requirements without a solution process; ${gapCounts.orphanTestCases ?? "unknown"} test cases linked to no task (calm_gaps lists them)`);
-  lines.push(ELSEWHERE);
+  lines.push(`Gaps: ${gapCounts.untested ?? "unknown"} of ${gapCounts.openRequirementsAndStories ?? "unknown"} open requirements/user stories without a test case; ${gapCounts.noProcess ?? "unknown"} open requirements without a solution process; ${gapCounts.orphanTestCases ?? "unknown"} test cases linked to no task${offers("calm_gaps") ? " (calm_gaps lists them)" : ""}`);
+  if (offers("calm_landscape")) lines.push("SAP service status and outages: calm_landscape.");
+  if (offers("calm_analytics")) lines.push("Tenant-wide counts by status, priority, day: calm_analytics.");
   const footnotes = footer(snap, ["tasks", "features", "documents", "testCases", "testPlans", "processes", "processLinks", "timeboxes", "testResults"]);
   lines.push(...footnotes);
   const tally = (words: string[]) => Object.fromEntries([...new Set(words)].map((w) => [w, words.filter((x) => x === w).length]));
@@ -268,7 +272,7 @@ type Row = {
     changedAt?: string | null;
     result?: string | null;
     prepared?: boolean;
-    results?: { plan: string; status: string; passed: number; steps: number; date: string }[];
+    results?: { plan: string; status: string; passed: number | null; steps: number | null; date: string }[];
     classification?: string | null;
     approval?: string | null;
     links?: { processes?: (string | null)[]; features?: (string | null)[]; testCases?: number; raisedFrom?: string };
@@ -438,10 +442,6 @@ export async function list(calm: CloudAlm, input: ListInput, o: ViewOptions = {}
   // With searchText, words may also be in an item's own text (description,
   // document content): read it for the items that pass every other filter.
   const textHits = new Set<string>();
-  const textOf = async (kind: "task" | "feature" | "document", id: string) => {
-    const t = kind === "task" ? (await calm.getTask(id, { links: false })).description : kind === "feature" ? (await calm.getFeature(id)).description : (await calm.getDocument(id)).content;
-    return t ?? "";
-  };
   const parts: Part[] = [];
   const candidates: { kind: "task" | "feature" | "document"; id: string; title: string | null; tags: string[] }[] = [];
   const named = new Set(Object.values(TASK_FIND).flatMap((v) => v ?? []));
@@ -460,15 +460,21 @@ export async function list(calm: CloudAlm, input: ListInput, o: ViewOptions = {}
   };
   const featurePass = (f: SnapFeature) =>
     tagOk(f.tags) && since(f.modifiedAt) && (priority === undefined || f.priorityCode === priority) && statusOk(featureStatus(f.statusCode), ["tested", "approved", "deployed", "confirmed", "not planned"]);
+  let textSearch: { candidates: number; read: number; failed: number; complete: boolean } | undefined;
   if (input.searchText && query) {
     for (const t of tasks) if (taskPass(t) && !match(t.title, ...t.tags)) candidates.push({ kind: "task", id: t.id, title: t.title, tags: t.tags });
     for (const f of features) if (featurePass(f) && !match(f.title, ...f.tags)) candidates.push({ kind: "feature", id: f.id, title: f.title, tags: f.tags });
     for (const d of documents) if (since(d.modifiedAt) && !match(d.title)) candidates.push({ kind: "document", id: d.id, title: d.title, tags: [] });
     if (candidates.length > TEXT_SEARCH_MAX) notes.push(`text searched in the first ${TEXT_SEARCH_MAX} of ${candidates.length} items; narrow with types, status or tag`);
-    await pool(candidates.slice(0, TEXT_SEARCH_MAX), PARALLEL, async (c) => {
-      const text = await textOf(c.kind, c.id).catch(() => "");
-      if (match(c.title, ...c.tags, plainText(text, 20_000))) textHits.add(c.id);
+    const selected = candidates.slice(0, TEXT_SEARCH_MAX);
+    let failed = 0;
+    await pool(selected, PARALLEL, async (c) => {
+      const text = await calm.getSearchText(c.kind, c.id).catch(() => null);
+      if (text === null) { failed++; return; }
+      if (match(c.title, ...c.tags, text)) textHits.add(c.id);
     });
+    if (failed) notes.push(`Text search is partial: ${failed} of ${selected.length} selected item descriptions or documents could not be read. Additional matches may exist.`);
+    textSearch = { candidates: candidates.length, read: selected.length - failed, failed, complete: selected.length === candidates.length && failed === 0 };
   }
   const hit = (id: string, ...texts: (string | null | undefined)[]) => match(...texts) || textHits.has(id);
   const rows: Row[] = [];
@@ -508,14 +514,14 @@ export async function list(calm: CloudAlm, input: ListInput, o: ViewOptions = {}
     for (const t of testCases) {
       if (!match(t.title, ...t.tags) || !tagOk(t.tags) || (priority !== undefined && t.priority !== priority)) continue;
       const latest = results.get(t.id) ?? [];
-      if (
-        resultStatus === NOT_IN_PLAN
-          ? latest.length > 0
-          : resultStatus === "not run"
-            ? !latest.some((r) => r.status.toLowerCase() === "initial")
-            : resultStatus && !latest.some((r) => r.status.toLowerCase() === resultStatus)
-      )
-        continue;
+      if (resultStatus === NOT_IN_PLAN) {
+        if (latest.length) continue;
+      } else if (resultStatus) {
+        const matches = executionMatch(latest, resultStatus);
+        if (matches === null)
+          throw new CloudAlmError("bad_request", "Cannot filter by result because some matching test cases have unknown execution statuses.");
+        if (!matches) continue;
+      }
       rows.push({
         sort: "4",
         displayId: t.displayId,
@@ -620,7 +626,7 @@ export async function list(calm: CloudAlm, input: ListInput, o: ViewOptions = {}
   lines.push(...footnotes);
   return {
     text: lines.join("\n"),
-    data: { project: { id: snap.project.id, name: snap.project.name }, total: rows.length, offset, nextOffset, items: shown.map((r) => r.data), notes: [...notes, ...footnotes] },
+    data: { project: { id: snap.project.id, name: snap.project.name }, total: rows.length, offset, nextOffset, items: shown.map((r) => r.data), ...(textSearch ? { textSearch } : {}), notes: [...notes, ...footnotes] },
   };
 }
 
@@ -822,7 +828,7 @@ export type ItemDetail = {
   links?: Record<string, Linked[]>;
   comments?: { date: string | null; author: string | null; text: string | null }[];
   steps?: { activity: string | null; step: string | null; do: string | null; expect: string | null; evidence: boolean }[];
-  results?: { plan: string; status: string; date: string; actions: number; passed: number; failed: number }[];
+  results?: { plan: string; status: string; date: string; actions: number | null; passed: number | null; failed: number | null }[];
   testCases?: { id: string | null; title: string | null; result: string | null; resultSource?: string; priority?: string | null; defects: string[] | null; url?: string; defectUrls?: Record<string, string> }[];
 };
 
@@ -1028,6 +1034,7 @@ async function getOne(calm: CloudAlm, snap: Snapshot, n: Names, ref: Ref, budget
       return { t, r, raised, word, priority, line: `- ${t.displayId} "${short(t.title, 80)}": ${word}${raised.length ? `; defect ${raised.join(", ")}` : ""}${priority ? `; priority ${priority}` : ""}` };
     });
     const completeResults = resultsKnown && p.assignmentsComplete && rows.every(row => row.t.testCaseId);
+    const progressKnown = completeResults && rows.every(row => row.word !== "unknown");
     const shown = rows.slice(0, 200);
     const reported = rows.filter(row => row.r?.source === "analytics").length;
     const population = { assigned: p.assignmentsComplete ? rows.length : null, reported: completeResults ? reported : null, assignmentOnly: completeResults ? rows.length - reported : null };
@@ -1038,7 +1045,7 @@ async function getOne(calm: CloudAlm, snap: Snapshot, n: Names, ref: Ref, budget
     const progress = { total: rows.length, executed, passed, executedPct: pct(executed, rows.length), passedPct: pct(passed, rows.length), passRate: pct(passed, executed) };
     lines.push(
       `Test cases (${rows.length})${rows.length && completeResults ? `: ${counts(rows.map(statusOf))}` : ""}`,
-      ...(rows.length && completeResults ? [`Progress: executed ${executed} of ${rows.length} (${progress.executedPct}%), passed ${passed} of ${rows.length} (${progress.passedPct}%); pass rate of executed ${progress.passRate}%`] : []),
+      ...(rows.length && progressKnown ? [`Progress: executed ${executed} of ${rows.length} (${progress.executedPct}%), passed ${passed} of ${rows.length} (${progress.passedPct}%); pass rate of executed ${progress.passRate}%`] : []),
       ...(completeResults ? [`Current plan assignments: ${reported} with a reported analytics result, ${rows.length - reported} without a result (counted as not run).`] : ["Execution totals are unknown because the records cannot be fully matched to this plan."]),
       ...(!p.assignmentsComplete ? ["SAP returned an incomplete assignment list; the plan total is unknown."] : []),
       ...(!n.defectsKnown ? ["Defect links are incomplete or unavailable."] : []),
@@ -1050,7 +1057,7 @@ async function getOne(calm: CloudAlm, snap: Snapshot, n: Names, ref: Ref, budget
       uuid: p.id,
       kind: "test plan",
       title: p.title,
-      fields: { startDate: p.startDate, endDate: p.endDate, population, shown: shown.length, defectLinksComplete: n.defectsKnown, ...(completeResults ? { progress } : {}) },
+      fields: { startDate: p.startDate, endDate: p.endDate, population, shown: shown.length, defectLinksComplete: n.defectsKnown, ...(progressKnown ? { progress } : {}) },
       description,
       testCases: shown.map(({ t, word, raised, r, priority }) => {
         const url = t.testCaseId && webUrl(base, { kind: "testCase", id: t.testCaseId, manual: n.testCaseOf(t.testCaseId)?.kind === "manual" });
@@ -1232,7 +1239,7 @@ type GapItem = {
   url?: string | undefined;
   prepared?: boolean;
   result?: string;
-  results?: { plan: string; status: string; passed: number; steps: number; date: string }[];
+  results?: { plan: string; status: string; passed: number | null; steps: number | null; date: string }[];
   id: string | null;
   type: string;
   title: string | null;
@@ -1263,6 +1270,12 @@ function executionVerdict(result: TestResult): CoverageVerdict {
     case "in progress": return "in progress";
     default: return "unknown";
   }
+}
+
+/** A confirmed result in any plan establishes a match even if other results are unknown. */
+function executionMatch(results: TestResult[], status: string): boolean | null {
+  const verdicts = results.map(executionVerdict);
+  return verdicts.some(verdict => verdict === status) ? true : verdicts.includes("unknown") ? null : false;
 }
 
 async function coveragePlan(calm: CloudAlm, snap: Snapshot, raw: string) {
@@ -1327,7 +1340,8 @@ export async function gaps(
     orphan_tests: ["testCases"], unprepared_tests: ["testCases"], coverage: ["tasks", "testCases"],
   };
   const unknownChecks = [...checks].filter(check => !snap.complete(...required[check])
-    || (plan && check !== "coverage" && (!plan.data.assignmentsComplete || (check === "failed_tests" && !resultsKnown))));
+    || (plan && check !== "coverage" && !plan.data.assignmentsComplete)
+    || (check === "failed_tests" && (!resultsKnown || planCases.some(t => executionMatch(latestFor(t.id), "failed") === null))));
   for (const check of unknownChecks) checks.delete(check);
   const scope = input.includeClosed ? tasks : tasks.filter((t) => isOpen(t.status));
   const reqs = scope.filter((t) => t.type === "CALMREQU" || t.type === "CALMUS");
@@ -1382,7 +1396,7 @@ export async function gaps(
     );
   }
   if (checks.has("failed_tests")) {
-    const failed = planCases.filter((t) => latestFor(t.id).some(r => executionVerdict(r) === "failed"));
+    const failed = planCases.filter(t => executionMatch(latestFor(t.id), "failed") === true);
     section(
       "failed_tests",
       "Test cases whose latest run failed",
@@ -1778,13 +1792,28 @@ const eventText = (e: { name: string | null; description: string | null }) => {
   return text ? `${short(text, 200)}${e.name ? ` (${e.name})` : ""}` : (e.name ?? "?");
 };
 
+async function landscapeEvents(calm: CloudAlm) {
+  const items: StatusEvent[] = [];
+  let offset = 0;
+  for (;;) {
+    try {
+      const page = await calm.listStatusEvents({ limit: 200, offset });
+      items.push(...page.items);
+      if (page.nextOffset === null) return { items, nextOffset: null };
+      offset = page.nextOffset;
+      if (items.length >= MAX_ROWS) return { items, nextOffset: offset };
+    } catch (e) {
+      if (offset > 0 && e instanceof CloudAlmError) return { items, nextOffset: offset };
+      if (e instanceof CloudAlmError && e.code === "forbidden") return null;
+      throw e;
+    }
+  }
+}
+
 export async function landscape(calm: CloudAlm) {
   const [objects, events] = await Promise.all([
     calm.listLandscapeObjects({ limit: 200 }),
-    calm.listStatusEvents({ limit: 100 }).catch((e) => {
-      if (e instanceof CloudAlmError && e.code === "forbidden") return null;
-      throw e;
-    }),
+    landscapeEvents(calm),
   ]);
   const lines = [`Landscape: ${objects.nextOffset != null ? "more than " : ""}${objects.items.length} objects registered in this tenant (${counts(objects.items.map((o) => o.objectType ?? "?"))}); systems not registered in Cloud ALM are not listed`];
   const label = (o: (typeof objects.items)[number]) =>
@@ -1792,15 +1821,19 @@ export async function landscape(calm: CloudAlm) {
   for (const o of objects.items.slice(0, 60))
     lines.push(`- ${label(o)}, ${o.objectType ?? "?"}${o.systemNumber ? `, ${o.systemNumber}` : ""}${o.role ? `, ${o.role}` : ""}${o.name && o.name !== label(o) && !/^[0-9a-f-]{36}$/.test(o.name) ? `, ${o.name}` : ""}`);
   const bySystem = new Map(objects.items.filter((o) => o.systemNumber).map((o) => [o.systemNumber as string, label(o)]));
+  let eventCounts = null;
   if (!events) lines.push("", "Service status events: not readable with this key.");
   else {
     const isOpenEvent = (s: string | null) => !/closed|resolved|completed/i.test(s ?? "");
     const openEvents = events.items.filter((e) => isOpenEvent(e.status));
-    lines.push("", `Service status events: ${openEvents.length} open, ${events.items.length - openEvents.length} closed (${counts(events.items.map((e) => e.type ?? "?"))})`);
+    const partial = events.nextOffset !== null;
+    lines.push("", `Service status events: ${openEvents.length} open, ${events.items.length - openEvents.length} closed (${counts(events.items.map((e) => e.type ?? "?"))})${partial ? ` in the first ${events.items.length} records. Further events may exist. Continue with calm_api at offset ${events.nextOffset}.` : ""}`);
     const recent = [...events.items].sort((x, y) => (y.startTime ?? "").localeCompare(x.startTime ?? ""));
     const now = new Date().toISOString();
     const upcoming = events.items.filter((e) => (e.startTime ?? "") > now);
-    lines.push(upcoming.length ? `Announced for later: ${upcoming.length} (listed below)` : "Nothing announced for later: no event starts after now. SAP announces maintenance here once it is planned.");
+    if (!partial) eventCounts = { open: openEvents.length, closed: events.items.length - openEvents.length, upcoming: upcoming.length };
+    lines.push(upcoming.length ? `Announced for later: ${upcoming.length}${partial ? " among the inspected records" : ""}.`
+      : partial ? "No future event found in the records inspected." : "Nothing announced for later: no event starts after now. SAP announces maintenance here once it is planned.");
     for (const e of [...openEvents, ...recent.filter((e) => !isOpenEvent(e.status)).slice(0, Math.max(0, 10 - openEvents.length))])
       lines.push(`- ${[e.status ?? "?", e.type ?? "?", (e.systemNumber && bySystem.get(e.systemNumber)) || e.serviceType || e.serviceName || "?", `${e.startTime?.slice(0, 10) ?? ""}${e.endTime ? `–${e.endTime.slice(0, 10)}` : ""}`].filter(Boolean).join(", ")}: ${eventText(e)}`);
   }
@@ -1813,13 +1846,9 @@ export async function landscape(calm: CloudAlm) {
             .sort((x, y) => (y.startTime ?? "").localeCompare(x.startTime ?? ""))
             .map((e) => ({ status: e.status, type: e.type, service: (e.systemNumber && bySystem.get(e.systemNumber)) || e.serviceType || e.serviceName, start: e.startTime, end: e.endTime, text: eventText(e) }))
         : null,
-      eventCounts: events
-        ? {
-            open: events.items.filter((e) => !/closed|resolved|completed/i.test(e.status ?? "")).length,
-            closed: events.items.filter((e) => /closed|resolved|completed/i.test(e.status ?? "")).length,
-            upcoming: events.items.filter((e) => (e.startTime ?? "") > new Date().toISOString()).length,
-          }
-        : null,
+      eventCounts,
+      eventsComplete: !!events && events.nextOffset === null,
+      eventsNextOffset: events?.nextOffset ?? null,
       note: "Only systems and services registered in this Cloud ALM tenant are listed.",
     },
   };

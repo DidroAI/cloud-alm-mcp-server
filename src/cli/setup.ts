@@ -1,7 +1,6 @@
 /**
  * `setup`: find the downloaded service key, check it, save it, and add the
- * server to every MCP client installed. One command, no questions, so an
- * agent can run it for the user. Never prints the key's contents.
+ * server to the chosen local clients. Never prints the key's contents.
  */
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -11,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isServiceKey, stripBom } from "./key.js";
-import { SERVER_KEY } from "./clients.js";
+import { PACKAGE_NAME, SERVER_KEY } from "./clients.js";
 
 export type ExecResult = { code: number; stdout: string; stderr: string };
 export type Exec = (command: string, args: string[]) => Promise<ExecResult>;
@@ -41,18 +40,16 @@ const MAX_KEY_BYTES = 64 * 1024;
 /** Downloads older than this are not picked up on their own. */
 const RECENT_MS = 7 * 24 * 3600_000;
 
-export type DownloadedKey = {
-  /** The newest key found, and how many other keys lie next to it. */
-  key?: { path: string; others: number };
+type DownloadedKeys = {
+  paths: string[];
   /** Folders that exist but may not be read (macOS privacy, permissions). */
   unreadable: string[];
 };
 
 /**
- * The newest JSON file in ~/Downloads that is
- * a Cloud ALM API service key, downloaded in the last week.
+ * Recent Cloud ALM API key files in Downloads, newest first.
  */
-export function findDownloadedKey(dirs: string[], now = Date.now()): DownloadedKey {
+export function findDownloadedKeys(dirs: string[], now = Date.now()): DownloadedKeys {
   const found: { path: string; mtime: number }[] = [];
   const unreadable: string[] = [];
   for (const dir of dirs) {
@@ -76,8 +73,7 @@ export function findDownloadedKey(dirs: string[], now = Date.now()): DownloadedK
     }
   }
   found.sort((a, b) => b.mtime - a.mtime);
-  const [first] = found;
-  return { ...(first ? { key: { path: first.path, others: found.length - 1 } } : {}), unreadable };
+  return { paths: found.map(file => file.path), unreadable };
 }
 
 export type Client = "claude-code" | "codex" | "claude-desktop" | "cursor";
@@ -168,7 +164,7 @@ export async function detectClients(e: SetupEnv): Promise<Client[]> {
   return found;
 }
 
-export type ClientResult = { client: Client; label: string; ok: boolean; detail: string };
+export type ClientResult = { client: Client; label: string; ok: boolean; detail: string; recovery?: string };
 
 /** A client's JSON config as an object; empty when the file is missing or blank. */
 function readJsonConfig(path: string, advice: string): Record<string, unknown> {
@@ -200,10 +196,21 @@ export function removeFromJsonConfig(
   return true;
 }
 
-/** Add or replace the server in a JSON config with an `mcpServers` map. */
+/** A local launch command written by setup or the manual install instructions, including version pins. */
+function isLocalRegistration(entry: { command?: unknown; args?: unknown }): boolean {
+  const command = typeof entry.command === "string" ? entry.command.split(/[/\\]/).pop()?.toLowerCase().replace(/\.cmd$/, "") : "";
+  const args = Array.isArray(entry.args) ? [...entry.args] : [];
+  if (args.at(-1) === "stdio") args.pop();
+  if (command === PACKAGE_NAME) return args.length === 0;
+  if (args[0] === "-y" || args[0] === "--yes") args.shift();
+  return command === "npx" && args.length === 1 && typeof args[0] === "string"
+    && (args[0] === PACKAGE_NAME || args[0].startsWith(`${PACKAGE_NAME}@`));
+}
+
+/** Add or update the server in a JSON config with an `mcpServers` map. */
 export function mergeJsonConfig(
   path: string,
-  entry: unknown,
+  entry: { command: string; args: string[]; env: Record<string, string>; type?: string },
   write: (path: string, text: string) => void,
   requireExisting = false,
 ): string {
@@ -211,13 +218,28 @@ export function mergeJsonConfig(
   const servers = (config.mcpServers ?? {}) as Record<string, unknown>;
   const replaced = SERVER_KEY in servers;
   if (requireExisting && !replaced) throw new Error(`Could not locate the existing user entry in ${path}.`);
-  if (replaced && isDeepStrictEqual(servers[SERVER_KEY], entry)) return "already configured";
-  config.mcpServers = { ...servers, [SERVER_KEY]: entry };
+  const before = servers[SERVER_KEY];
+  let next: Record<string, unknown> = entry;
+  if (replaced) {
+    if (!before || typeof before !== "object" || Array.isArray(before))
+      throw new Error(`The existing ${SERVER_KEY} entry in ${path} is invalid; check it by hand.`);
+    const old = before as Record<string, unknown>;
+    if (old.url || (old.type && old.type !== "stdio") || !isLocalRegistration(old))
+      throw new Error(`The existing ${SERVER_KEY} entry in ${path} has a different launch configuration; check it by hand. Its settings were preserved.`);
+    // Keep the user's launcher, pinned version, host options and environment on rotation.
+    const args = Array.isArray(old.args) ? old.args : [];
+    next = { ...entry, ...old,
+      args: args.map(arg => arg === `${PACKAGE_NAME}@beta` ? entry.args[1] : arg),
+      env: { ...entry.env, ...old.env as Record<string, string>, CALM_SERVICE_KEY: entry.env.CALM_SERVICE_KEY },
+    };
+    if (isDeepStrictEqual(old, next)) return "already configured";
+  }
+  config.mcpServers = { ...servers, [SERVER_KEY]: next };
   write(path, `${JSON.stringify(config, null, 2)}\n`);
   return replaced ? "replaced" : "added";
 }
 
-/** Add the server to one client; replaces an entry of the same name. */
+/** Add the server to one client and preserve compatible existing settings. */
 export async function configureClient(
   client: Client,
   e: SetupEnv,
@@ -227,7 +249,15 @@ export async function configureClient(
 ): Promise<ClientResult> {
   const label = LABEL[client];
   const env = `CALM_SERVICE_KEY=${keyPath}`;
-  const fail = (detail: string): ClientResult => ({ client, label, ok: false, detail });
+  let needsCodexInspection = client === "codex";
+  const codexInspectionFailed = "could not inspect the registration with codex mcp get";
+  const fail = (detail: string): ClientResult => ({
+    client, label, ok: false, detail,
+    ...(needsCodexInspection ? {
+      recovery: `Open your active Codex configuration and edit the existing ${SERVER_KEY} entry in place if present. ` +
+        `For a local stdio connection, check that the entry is enabled and point CALM_SERVICE_KEY to ${keyPath}. Keep your tool permissions and other settings.`,
+    } : {}),
+  });
   try {
     switch (client) {
       case "claude-code": {
@@ -247,6 +277,20 @@ export async function configureClient(
           : fail(`claude mcp add failed: ${firstLine(r.stderr || r.stdout)}`);
       }
       case "codex": {
+        // Adding an existing server resets tool permissions and other Codex settings.
+        const existing = await e.exec("codex", ["mcp", "get", SERVER_KEY, "--json"]);
+        if (existing.code === 0) {
+          const current = JSON.parse(existing.stdout);
+          const transport = current?.transport;
+          if (!current?.enabled || transport?.type !== "stdio" || !isLocalRegistration(transport) ||
+            (transport.env?.CALM_SERVICE_KEY ?? keyPath) !== keyPath ||
+            (transport.env?.CALM_CONFIG_DIR && !transport.env?.CALM_SERVICE_KEY))
+            return fail("existing Codex entry preserved");
+          return { client, label, ok: true, detail: "already configured; kept the existing Codex settings" };
+        }
+        if (!existing.stderr.includes(`No MCP server named '${SERVER_KEY}' found`))
+          return fail(codexInspectionFailed);
+        needsCodexInspection = false;
         const r = await e.exec("codex", ["mcp", "add", SERVER_KEY, "--env", env, "--", "npx", "-y", spec]);
         return r.code === 0
           ? { client, label, ok: true, detail: "added (~/.codex/config.toml)" }
@@ -265,7 +309,7 @@ export async function configureClient(
       }
     }
   } catch (error) {
-    return fail((error as Error).message);
+    return fail(needsCodexInspection ? codexInspectionFailed : (error as Error).message);
   }
 }
 

@@ -3,8 +3,8 @@ import { appBundle } from "./approval.js";
 import { metricsCss, metricsScript } from "./project-metrics.js";
 import { sapLogo } from "./sap-logo.js";
 
-export const CONTENT_URI = "ui://cloud-alm/content-v5.html";
-export const CONTENT_URIS_BEFORE = ["ui://cloud-alm/content-v4.html", "ui://cloud-alm/content-v3.html", "ui://cloud-alm/content-v2.html", "ui://cloud-alm/content-v1.html"];
+export const CONTENT_URI = "ui://cloud-alm/content-v6.html";
+export const CONTENT_URIS_BEFORE = ["ui://cloud-alm/content-v5.html", "ui://cloud-alm/content-v4.html", "ui://cloud-alm/content-v3.html", "ui://cloud-alm/content-v2.html", "ui://cloud-alm/content-v1.html"];
 export const CONTENT_TOOLS = new Set([
   "calm_projects",
   "calm_overview",
@@ -418,7 +418,7 @@ function appendDetails(body, item) {
     item.steps.map(step => [step.step, step.do, step.expect]), "Test steps"));
   if (item.results?.length) {
     body.append(node("h3", "Execution results"), table(["Plan", "Result", "Steps passed", "Date"],
-      item.results.map(r => [r.plan, badge(r.status), r.passed + " / " + r.actions, r.date]), "Execution results"));
+      item.results.map(r => [r.plan, badge(r.status), r.passed == null || r.actions == null ? "Unknown" : r.passed + " / " + r.actions, r.date]), "Execution results"));
   }
   const relations = { children:"Child task", requirement:"Requirement", raisedFrom:"Raised from", testCases:"Test case", features:"Feature", documents:"Document", processes:"Process", defects:"Defect", covers:"Covers", delivers:"Delivers", tasks:"Task" };
   const related = Object.entries(item.links || {}).flatMap(([kind, links]) =>

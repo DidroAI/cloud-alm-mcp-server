@@ -59,13 +59,19 @@ jobs:
       - run: bun run build
       # Trusted publishing needs npm 11.5.1 or later.
       - run: npm install -g npm@11
+      - name: Install and test the release tarball
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          archive="$RUNNER_TEMP/cloud-alm-mcp-server-${GITHUB_REF_NAME#v}.tgz"
+          npm install --prefix "$RUNNER_TEMP/try" --no-audit --no-fund "$archive"
+          node scripts/check-packed-demo.mjs "$RUNNER_TEMP/try/node_modules/cloud-alm-mcp-server/dist/cli.js"
       # Checked by the check job; no package scripts run while publishing.
       # A prerelease version (0.1.0-beta.0) goes out under the beta tag.
       - name: Publish
         run: |
           tag=latest
           case "$(node -p 'require("./package.json").version')" in *-*) tag=beta ;; esac
-          npm publish --provenance --access public --tag "$tag" --ignore-scripts
+          npm publish "$RUNNER_TEMP/cloud-alm-mcp-server-${GITHUB_REF_NAME#v}.tgz" --provenance --access public --tag "$tag" --ignore-scripts
       # Official MCP Registry: server.json, proven by this repository's OIDC
       # token (namespace io.github.DidroAI) and by "mcpName" in the package
       # just published. Never fatal: the npm release above stands.

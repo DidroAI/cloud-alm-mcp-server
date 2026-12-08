@@ -1,17 +1,7 @@
 import { createHttpHandler, BASE_URL_HEADER, WEB_URL_HEADER } from "../src/http.js";
 import { feedbackSinkFromEnv, type FeedbackSink } from "../src/feedback.js";
-import { BASE_URL, TENANT } from "../test/tenant.js";
-
-/** The preview's entire SAP transport. Only fixture paths have a response. */
-const fixtureFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const url = new URL(String(input));
-  if ((init?.method ?? "GET") !== "GET")
-    return new Response(null, { status: 405 });
-  const path = url.pathname.slice("/api/".length);
-  if (!url.href.startsWith(BASE_URL + "/") || !Object.hasOwn(TENANT, path))
-    return Response.json({ message: "No example for this API path" }, { status: 404 });
-  return Response.json(TENANT[path]);
-}) as typeof fetch;
+import { BASE_URL } from "../src/demo-data.js";
+import { fixtureFetch } from "../src/demo.js";
 
 export function createHostedPreview(feedbackSink?: FeedbackSink) {
   const mcp = createHttpHandler({

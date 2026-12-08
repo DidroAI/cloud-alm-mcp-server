@@ -326,6 +326,7 @@ function plainText(text, alone) {
 }
 /** Hosts that forward a card's tool calls declare serverTools (the Claude Code tab, for one, does not). */
 const canCall = () => !app.getHostCapabilities || !!app.getHostCapabilities()?.serverTools;
+const unavailableOutcome = "The outcome is unavailable. Check the record in Cloud ALM before proposing the change again.";
 
 function tick() {
   if (done || !pending?.expiresAt) return;
@@ -338,7 +339,8 @@ function tick() {
 function expired() {
   if (done || !pending?.expiresAt || Date.now() < new Date(pending.expiresAt).getTime()) return false;
   finish("expired", "Expired " + clock(new Date(pending.expiresAt).getTime()));
-  say("This approval expired; nothing was written. Ask again in the chat to get a new one.", "warn");
+  say(unavailableOutcome, "warn");
+  if (canCall()) void settled(pending.id);
   return true;
 }
 function finish(name, footer) {
@@ -381,13 +383,13 @@ app.ontoolresult = (result) => {
   renderFacts(a);
   plainText(a.preview, !renderChange(a.change));
   state("waiting");
+  if (expired()) return;
   if (!a.nonce && a.chat === false) {
     state("blocked");
-    $("x").textContent = "Nothing was written.";
+    $("x").textContent = "Approval unavailable in this app.";
     say("This change cannot be approved in this app. Open the chat in an app that shows approval cards.", "err");
     return;
   }
-  if (expired()) return;
   if (!canCall()) {
     state(pending.chat !== false ? "chat" : "blocked");
     say(pending.chat !== false
@@ -415,12 +417,13 @@ async function settled(id) {
     ]);
     if (r && !r.isError) s = r.structuredContent;
   } catch {}
-  if (pending?.id !== id || done) return true;
+  if (pending?.id !== id || (done && card.dataset.state !== "expired")) return true;
   if (showOutcome(s?.outcome)) return true;
   if (s?.status === "approved") { finish("approved", "Approved earlier"); say("The change was written to Cloud ALM.", "done"); }
   else if (s?.status === "rejected") finish("rejected", "Rejected earlier. Nothing was written.");
   else if (s?.status === "failed") { finish("closed", "Closed"); say(forPeople(s.summary), "err"); }
   else if (s?.status === "working") { finish("working", "Started from another view"); say("This change is being written. Read the record in Cloud ALM for the result.", "busy"); }
+  else if (s?.status === "unknown" && !done) { finish("unknown", "Approval unavailable"); say(unavailableOutcome, "warn"); }
   else return false;
   return true;
 }
@@ -430,7 +433,7 @@ function forPeople(text) {
   if (/no longer matches/.test(text)) return "The items changed since this preview, so nothing was written. Ask again in the chat to get a new one.";
   if (/already approved/.test(text)) return "This change was already approved.";
   if (/already rejected/.test(text)) return "This change was already rejected. Nothing was written.";
-  if (/unknown or expired/.test(text)) return "This approval is no longer valid; nothing was written. Ask again in the chat to get a new one.";
+  if (/unknown or expired/.test(text)) return unavailableOutcome;
   return (text || "Cloud ALM refused the change.").replace(/\s*Propose the change again\.?/g, "") + " Ask again in the chat if you still want this change.";
 }
 

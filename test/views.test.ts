@@ -8,7 +8,7 @@ import { CloudAlm } from "../src/calm/index.js";
 import { looksInternal, readAnswer } from "../src/calm/transport.js";
 import { createServer, type ServerOptions } from "../src/server.js";
 import { SNAPSHOT_TTL_MS } from "../src/views/snapshot.js";
-import { BASE_URL, fakeCloudAlm, PROJECT_ID, TENANT } from "./tenant.js";
+import { BASE_URL, DOC, fakeCloudAlm, PROJECT_ID, TC1, TC2, TENANT } from "./tenant.js";
 
 async function connect(
   routes: Record<string, unknown> = TENANT,
@@ -35,6 +35,25 @@ async function connect(
 }
 
 const ANALYTICS = "calm-analytics/v1/odata/v4/analytics";
+
+test("landscape reads later event pages and leaves totals unknown if more pages remain", async () => {
+  const events = Array.from({ length: 1001 }, (_, i) => ({
+    eventId: String(i), eventType: "Maintenance", eventStatus: i === 200 ? "Planned" : "Closed",
+    eventStartTime: i === 200 ? "2099-01-01T10:00:00Z" : "2020-01-01T10:00:00Z",
+  }));
+  for (const length of [201, events.length]) {
+    const { call } = await connect({ ...TENANT, "bsm-service/v1/events": (url: URL) => {
+      const start = Number(url.searchParams.get("offset") ?? 0);
+      return events.slice(start, Math.min(length, start + Number(url.searchParams.get("limit"))));
+    } });
+    const { data, text } = await call("calm_landscape");
+    expect(text).toContain("Announced for later: 1");
+    expect(data?.eventsComplete).toBe(length === 201);
+    expect(data?.eventsNextOffset).toBe(length === 201 ? null : 1000);
+    expect(data?.eventCounts).toEqual(length === 201 ? { open: 1, closed: 200, upcoming: 1 } : null);
+  }
+});
+
 const day = (date: string, testcaseId: string, status: string, passed: number, all: number) => ({
   date,
   projectGUID: PROJECT_ID,
@@ -50,6 +69,25 @@ const day = (date: string, testcaseId: string, status: string, passed: number, a
 });
 
 describe("calm_list", () => {
+  test("text search reaches past the detail preview limit", async () => {
+    const { call } = await connect({ ...TENANT, [`calm-documents/v1/Documents/${DOC}`]: { content: "x".repeat(25_000) + " release-criterion" } });
+    const result = await call("calm_list", { types: ["document"], query: "release-criterion", searchText: true });
+    expect(result.data?.total).toBe(1);
+    expect(result.data?.textSearch.complete).toBe(true);
+  });
+  test("unreadable document contents leave text search partial", async () => {
+    const args = { types: ["document"], query: "releasing", searchText: true };
+    const normal = await (await connect()).call("calm_list", args);
+    expect(normal.data?.total).toBe(1);
+    expect(normal.data?.textSearch.complete).toBe(true);
+    for (const status of [403, 503]) {
+      const { call } = await connect({ ...TENANT, [`calm-documents/v1/Documents/${DOC}`]: new Response(null, { status }) });
+      const result = await call("calm_list", args);
+      expect(result.data?.total).toBe(0);
+      expect(result.data?.textSearch).toEqual({ candidates: 1, read: 0, failed: 1, complete: false });
+      expect(result.text).toContain("Additional matches may exist");
+    }
+  });
   test("copied plan titles match across punctuation while identifiers and alternatives stay distinct", async () => {
     const titles = [
       "UAT cycle 1 - Order to Cash (REQ-01)",
@@ -412,6 +450,41 @@ describe("unknown project metrics", () => {
     expect(gaps.data?.notes.join(" ")).toContain("failed_tests");
   });
 
+  test.each(["conflicting", "missing"])("%s latest statuses cannot produce exact failure counts", async (problem) => {
+    const failed = day("2026-11-13", TC1, "Failed", 1, 2);
+    const uncertain = day("2026-11-13", TC2, "Passed", 1, 1);
+    const value = problem === "conflicting"
+      ? [failed, uncertain, { ...uncertain, status: "Failed" }]
+      : [failed, { ...uncertain, status: undefined }];
+    const { call } = await connect({ ...TENANT, [analytics]: { value } });
+
+    const filtered = await call("calm_list", { types: ["test_case"], status: "failed" });
+    expect(filtered.error).toBe(true);
+    expect(filtered.text).toContain("unknown execution statuses");
+    const narrowed = await call("calm_list", { types: ["test_case"], status: "failed", query: "credit limit" });
+    expect(narrowed.data?.total).toBe(1);
+    const membership = await call("calm_list", { types: ["test_case"], status: "not in a test plan" });
+    expect(membership.data?.items).toMatchObject([{ id: "8-2-1" }]);
+
+    for (const plan of [{}, { testPlanId: "8-3-1" }]) {
+      const gaps = await call("calm_gaps", { ...plan, checks: ["failed_tests", "coverage"] });
+      expect(gaps.data?.sections.map((s: { check: string }) => s.check)).toEqual(["coverage"]);
+      expect(gaps.data?.notes.join(" ")).toContain("failed_tests");
+    }
+  });
+
+  test("unknown results in other plans cannot invalidate a confirmed failure", async () => {
+    const failed = day("2026-11-13", TC1, "Failed", 1, 2);
+    const unknown = { ...failed, testPlan: "SIT", status: undefined };
+    const { call } = await connect({ ...TENANT, [analytics]: { value: [failed, unknown] } });
+    expect((await call("calm_list", { types: ["test_case"], status: "failed" })).data?.total).toBe(1);
+    expect((await call("calm_gaps", { checks: ["failed_tests"] })).data?.sections[0].total).toBe(1);
+
+    const otherCase = await connect({ ...TENANT, [analytics]: { value: [failed, { ...unknown, testcaseId: TC2 }] } });
+    const scoped = await otherCase.call("calm_gaps", { testPlanId: "8-3-1", checks: ["failed_tests"] });
+    expect(scoped.data?.sections[0].total).toBe(1);
+  });
+
   test("missing test-case permission cannot classify tasks as untested", async () => {
     const { call } = await connect({ ...TENANT, [manual]: new Response(null, { status: 403 }) });
     const overview = await call("calm_overview");
@@ -447,6 +520,26 @@ describe("unknown project metrics", () => {
 });
 
 describe("test-plan sign-off evidence", () => {
+  test("opposing results on the latest day remain unknown in either order", async () => {
+    const passed = day("2026-11-13", TC1, "Passed", 2, 2);
+    const failed = day("2026-11-13", TC1, "Failed", 1, 2);
+    for (const value of [[passed, failed, passed], [failed, passed, passed]]) {
+      const { call } = await connect({ ...TENANT, [ANALYTICS + "/Tests"]: { value } });
+      const [plan, item] = (await call("calm_get", { ids: ["8-3-1", "8-1-1"] })).data!.items;
+      expect(plan.testCases.find((c: { id: string }) => c.id === "8-1-1").result).toBe("unknown");
+      expect(plan.fields.progress).toBeUndefined();
+      expect(plan.fields.population.reported).toBe(1);
+      expect(item.results[0]).toMatchObject({ status: "unknown", passed: null, failed: null, actions: 2 });
+      const coverage = await call("calm_gaps", { testPlanId: "8-3-1", checks: ["coverage"] });
+      expect(coverage.text).toContain("conflicting statuses");
+      expect(coverage.data?.sections[0].items.find((c: { id: string }) => c.id === "3-1").testCases[0].result).toBe("unknown");
+    }
+    const newer = day("2026-11-14", TC1, "Passed", 2, 2);
+    const { call } = await connect({ ...TENANT, [ANALYTICS + "/Tests"]: { value: [failed, passed, newer, failed] } });
+    const read = await call("calm_get", { ids: ["8-1-1"] });
+    expect(read.data?.items[0].results[0]).toMatchObject({ status: "passed", passed: 2 });
+    expect(read.text).not.toContain("conflicting statuses");
+  });
   const plans = "calm-testmanagement-testplans/v1/TestPlans";
   const detail = Object.keys(TENANT).find(k => k.startsWith(plans + "/"))!;
   const plan = TENANT[detail] as { title: string; toTestCaseAssignments: { testCaseId: string; testCaseDisplayId: string }[] };

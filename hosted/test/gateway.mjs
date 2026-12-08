@@ -130,7 +130,7 @@ for (const base of ["", "/cloud-alm/connect"])
       assert.ok(html.includes(`"${base}${asset}"`), asset);
     assert.ok(html.includes(`action="${base}/oauth/authorize"`));
     assert.match(html, /counts sign-ins and tool calls/);
-    assert.match(html, /can send Didro short reports/, "the notice follows the report tool, not a setting");
+    assert.match(html, /can send this operator short reports/, "the notice follows the report tool, not a setting");
     assert.match(html, /not affiliated with or endorsed by SAP/);
     assert.equal(consent.headers.get("cache-control"), "no-store");
     // A state that is not plain text is refused: encoded, it could outgrow the cookie.
@@ -252,6 +252,20 @@ for (const base of ["", "/cloud-alm/connect"])
     assert.equal(last.status, 429);
     assert.equal((await req(base + "/oauth/register", { method: "POST", headers: { "x-real-ip": "203.0.113.9" }, body: JSON.stringify({ redirect_uris: [redirect], token_endpoint_auth_method: "none" }) })).status, 201);
   });
+
+test("gateway errors log only the route category", async t => {
+  const logged = t.mock.method(console, "error", () => {});
+  const origin = "https://connector.test";
+  const handle = createGateway({ origin, sql: async () => { throw new Error("private upstream detail"); } });
+  const reply = await handle(new Request(origin + "/mcp", {
+    method: "POST",
+    headers: { authorization: "Bearer " + "a".repeat(43) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  }));
+  assert.equal(reply.status, 500);
+  assert.deepEqual(await reply.json(), { error: "server_error" });
+  assert.deepEqual(logged.mock.calls.map(call => call.arguments), [["connector: mcp failed"]]);
+});
 
 test("a failing counter never fails a request", async () => {
   const { sql } = sessions();

@@ -141,11 +141,17 @@ describe("the approval card", () => {
     expect(c.$("card").dataset.state).toBe("approved");
   });
 
-  test("an expired proposal has no live buttons", async () => {
+  test("an expired proposal has no live buttons or claim about the outcome", async () => {
     const c = await card();
     await c.show(proposal({ expiresAt: new Date(Date.now() - 1000).toISOString() }));
     expect(c.$("card").dataset.state).toBe("expired");
     expect(c.$("ok").disabled).toBe(true);
+    expect(c.$("m").textContent).toContain("Check the record");
+    expect(c.$("m").textContent).not.toContain("nothing was written");
+    const approved = await card({ answer: () => ({ structuredContent: { status: "approved" } }) });
+    await approved.show(proposal({ expiresAt: new Date(Date.now() - 1000).toISOString() }));
+    expect(approved.$("card").dataset.state).toBe("approved");
+    expect(approved.calls.map(c => c.name)).toEqual(["calm_approval_status"]);
   });
 
   test("a dry run is a preview: no buttons, no delete warning, and a line saying nothing was sent", async () => {
@@ -197,8 +203,22 @@ async function projectCard(serverTools: boolean) {
     } } },
   });
   const element = (id: string) => window.document.querySelector<HTMLElement>(`#${id}`)!;
-  return { calls, element, args };
+  return { calls, element, args, show: (result: Result) => app.ontoolresult(result) };
 }
+
+test("the test case card marks conflicting step counts as unknown", async () => {
+  const c = await projectCard(false);
+  c.show({
+    structuredContent: { display: { tool: "calm_get", arguments: { ids: ["8-1-1"] } } },
+    _meta: { "cloud-alm/page": { structuredContent: { items: [{
+      id: "8-1-1", kind: "manual test case", title: "Credit check",
+      results: [{ plan: "UAT", status: "unknown", passed: null, actions: 2 }],
+    }], errors: [] } } },
+  });
+  const content = c.element("content");
+  expect(content.textContent).toContain("Execution results");
+  expect(content.querySelector('table[aria-label="Execution results"] tbody tr')?.children[2]?.textContent).toBe("Unknown");
+});
 
 test("the selected page is visible without a server tools bridge", async () => {
   const { calls, element } = await projectCard(false);
@@ -234,9 +254,9 @@ test("a card that changes gets a new address", () => {
     [OVERVIEW_URI]: fingerprint(overviewHtml()),
     [CONTENT_URI]: fingerprint(contentHtml(false)),
   }).toEqual({
-    "ui://cloud-alm/approve-v6.html": "8c981a973b1734a8",
+    "ui://cloud-alm/approve-v7.html": "23de760faf6930d5",
     "ui://cloud-alm/overview-v3.html": "c037ff94a43df9a9",
-    "ui://cloud-alm/content-v5.html": "d5d7aff1d25a243a",
+    "ui://cloud-alm/content-v6.html": "d7c33067404b8607",
   });
   // The address before stays answerable, and no address is listed twice.
   const all = [CARD_URI, ...CARD_URIS_BEFORE, OVERVIEW_URI, ...OVERVIEW_URIS_BEFORE, CONTENT_URI, ...CONTENT_URIS_BEFORE];

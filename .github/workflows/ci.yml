@@ -28,9 +28,14 @@ jobs:
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
-      # The hosted connector: its report inbox, and sign-in end to end, against this commit's own build
-      # (scripts/link-hosted.mjs points the package name at it), as the docs site bundles it.
-      - run: npm ci --prefix hosted --ignore-scripts --no-audit --no-fund
+      - name: Replay independent demo evaluations
+        run: |
+          node eval/check.mjs eval/run-a.json
+          node eval/check.mjs eval/run-b.json
+      # Check the operator's standalone deployment before linking the checkout.
+      - run: npm ci --prefix hosted --no-audit --no-fund
+      - run: npm run build --prefix hosted && node --test hosted/test/*.mjs
+        if: matrix.node == 24
       - run: bun run test:hosted
       # The built server starts on plain Node and answers 401 without a token.
       - name: Smoke test on Node
@@ -47,6 +52,7 @@ jobs:
           npm init -y > /dev/null
           npm install "$RUNNER_TEMP"/cloud-alm-mcp-server-*.tgz
           npx --no-install cloud-alm-mcp-server --version
+          node "$GITHUB_WORKSPACE/scripts/check-packed-demo.mjs" node_modules/cloud-alm-mcp-server/dist/cli.js
           if CALM_CONFIG_DIR="$RUNNER_TEMP/empty" npx --no-install cloud-alm-mcp-server doctor; then exit 1; fi
       # The Claude Desktop extension packs and its server loads: found here, not at release time.
       - name: Build the .mcpb
