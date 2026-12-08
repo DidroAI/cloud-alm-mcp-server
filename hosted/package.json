@@ -6,7 +6,7 @@
     "node": "24.x"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^1.0.0",
+    "@neondatabase/serverless": "^1.2.2",
     "cloud-alm-mcp-server": "0.5.0",
     "clsx": "^2.1.1",
     "lucide-react": "^1.81.0",
